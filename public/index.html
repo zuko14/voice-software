@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IRA · Pace Creators</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1b18; --muted:#6f6a62; --line:#e6e2db; --accent:#c2410c; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --blue:#1d4ed8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:20px 24px 8px; display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  h1 { margin:0; font-size:22px; letter-spacing:-.01em; }
+  header span { color:var(--muted); }
+  main { padding:12px 24px 40px; display:grid; gap:16px; grid-template-columns:minmax(0,1fr) 380px; }
+  @media (max-width:980px){ main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  form { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  input { font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:8px; min-width:220px; flex:1; }
+  button { font:inherit; font-weight:600; padding:10px 18px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  #msg { width:100%; margin:6px 0 0; min-height:1.2em; color:var(--muted); font-size:14px; }
+  #msg.err { color:var(--bad); }
+  .stats { display:flex; gap:24px; margin-top:14px; flex-wrap:wrap; }
+  .stats b { display:block; font-size:22px; }
+  .stats small { color:var(--muted); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  td:first-child, td:nth-child(2) { white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover, tbody tr.sel { background:#faf7f2; }
+  .tablewrap { overflow-x:auto; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:600; background:#eee; white-space:nowrap; }
+  .visit_booked { background:#dcfce7; color:var(--ok); } .callback { background:#dbeafe; color:var(--blue); }
+  .not_interested, .no_response, .incomplete, .no_answer, .busy { background:#f1f0ee; color:var(--muted); }
+  .dnc, .failed, .error_callback { background:#fee2e2; color:var(--bad); }
+  .in_progress, .ringing, .queued { background:#ffedd5; color:var(--warn); }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0 0 12px; font-size:14px; }
+  dt { color:var(--muted); } dd { margin:0; }
+  .bubble { margin:6px 0; padding:8px 10px; border-radius:10px; max-width:92%; font-size:14px; }
+  .ira { background:#fff4ec; } .parent { background:#eef2ff; margin-left:auto; }
+  .bubble small { display:block; color:var(--muted); font-size:11px; }
+  .empty { color:var(--muted); padding:20px 0; text-align:center; }
+</style>
+</head>
+<body>
+<header><h1>IRA · AI Telecaller</h1><span>Pace Creators Dance Academy, Ram Nagar</span></header>
+<main>
+  <section>
+    <div class="card">
+      <form id="dial">
+        <input id="phone" name="phone" inputmode="tel" autocomplete="off" placeholder="Parent's mobile, e.g. 98765 43210" aria-label="Parent's mobile number" required>
+        <button id="go">Call now</button>
+        <p id="msg" role="status"></p>
+      </form>
+      <div class="stats" id="stats"></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="tablewrap"><table>
+        <thead><tr><th>When</th><th>Phone</th><th>Status</th><th>Outcome</th><th>Area</th><th>Age</th><th>Interest</th><th>Visit / Callback</th></tr></thead>
+        <tbody id="rows"><tr><td colspan="8" class="empty">Loading…</td></tr></tbody>
+      </table></div>
+    </div>
+  </section>
+  <aside class="card" id="detail"><p class="empty">Select a call to see the conversation.</p></aside>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const label = (s) => s ? esc(s.replace(/_/g, ' ')) : '—';
+const pill = (s) => s ? `<span class="pill ${esc(s)}">${label(s)}</span>` : '—';
+const when = (t) => new Date(t).toLocaleString('en-IN', { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' });
+let selected = null;
+// origin-absolute: a page opened as http://user:pass@host can't fetch relative URLs
+const api = (path, opts) => fetch(location.origin + path, opts);
+
+$('#dial').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('#go'), msg = $('#msg');
+  btn.disabled = true; msg.className = ''; msg.textContent = 'Placing call…';
+  try {
+    const r = await api('/api/calls', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ phone: $('#phone').value }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Failed');
+    msg.textContent = 'Ringing… IRA will start talking when the parent answers.';
+    selected = j.id; refresh();
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+
+async function refresh() {
+  try {
+    const r = await api('/api/calls');
+    if (!r.ok) throw new Error(r.status === 401 ? 'Session expired: reload the page to log in.' : 'Could not load calls.');
+    const calls = await r.json();
+    const count = (o) => calls.filter((c) => c.outcome === o).length;
+    $('#stats').innerHTML = [['Calls', calls.length], ['Visits booked', count('visit_booked')], ['Callbacks', count('callback')], ['Not interested', count('not_interested')]]
+      .map(([k, v]) => `<div><b>${v}</b><small>${k}</small></div>`).join('');
+    $('#rows').innerHTML = calls.length ? calls.map((c) => `<tr data-id="${esc(c.id)}" class="${c.id === selected ? 'sel' : ''}">
+      <td>${when(c.created_at)}</td><td>${esc(c.phone)}</td><td>${pill(c.status)}</td><td>${pill(c.outcome)}</td>
+      <td>${esc(c.location) || '—'}</td><td>${esc(c.child_age) || '—'}</td><td>${label(c.interest)}</td>
+      <td>${esc(c.visit_time || c.callback_time) || '—'}</td></tr>`).join('') : '<tr><td colspan="8" class="empty">No calls yet. Enter a number above.</td></tr>';
+    if (selected) showDetail(selected);
+  } catch (err) { $('#rows').innerHTML = `<tr><td colspan="8" class="empty">${esc(err.message || 'Could not load calls.')}</td></tr>`; }
+}
+
+async function showDetail(id) {
+  const r = await api(`/api/calls/${id}`);
+  if (!r.ok) return;
+  const c = await r.json();
+  const rows = [['Phone', c.phone], ['Status', pill(c.status)], ['Outcome', pill(c.outcome)], ['Area', c.location], ['Child age', c.child_age],
+    ['Interest', label(c.interest)], ['Slot', c.preferred_slot], ['Visit', c.visit_time], ['Callback', c.callback_time],
+    ['Question for team', c.team_question], ['Duration', c.duration_sec != null ? `${c.duration_sec}s` : null], ['Error', c.error]]
+    .filter(([, v]) => v && v !== '—');
+  $('#detail').innerHTML = `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${['Status','Outcome','Interest'].includes(k) ? v : esc(v)}</dd>`).join('')}</dl>
+    ${(c.transcript || []).map((t) => `<div class="bubble ${t.role === 'ira' ? 'ira' : 'parent'}"><small>${t.role === 'ira' ? 'IRA' : 'Parent'}${t.interrupted ? ' · interrupted' : ''}</small>${esc(t.text)}</div>`).join('') || '<p class="empty">No conversation yet.</p>'}`;
+}
+
+$('#rows').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-id]');
+  if (!tr) return;
+  selected = tr.dataset.id;
+  document.querySelectorAll('tr.sel').forEach((x) => x.classList.remove('sel'));
+  tr.classList.add('sel');
+  showDetail(selected);
+});
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: ira-voice-demo
+    runtime: node
+    plan: starter          # always-on: free instances sleep, and a sleeping server cannot answer a live call
+    region: singapore      # closest Render region to Exotel (India)
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: DASHBOARD_PASSWORD
+        generateValue: true
+      - key: STREAM_TOKEN
+        generateValue: true
+      - key: LLM_MODELS
+        value: anthropic/claude-haiku-5.5,openai/gpt-6-luna
+      - key: DEEPGRAM_TTS_VOICE
+        value: aura-2-thalia-en
+      - key: EXOTEL_SUBDOMAIN
+        value: api.exotel.com
+      - { key: PUBLIC_URL, sync: false }
+      - { key: OPENROUTER_API_KEY, sync: false }
+      - { key: DEEPGRAM_API_KEY, sync: false }
+      - { key: SUPABASE_URL, sync: false }
+      - { key: SUPABASE_SERVICE_ROLE_KEY, sync: false }
+      - { key: EXOTEL_SID, sync: false }
+      - { key: EXOTEL_API_KEY, sync: false }
+      - { key: EXOTEL_API_TOKEN, sync: false }
+      - { key: EXOTEL_CALLER_ID, sync: false }
+      - { key: EXOTEL_APP_ID, sync: false }
