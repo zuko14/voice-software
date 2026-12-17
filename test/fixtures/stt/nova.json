@@ -1,0 +1,37 @@
+[
+  { "type": "SpeechStarted", "channel": [0, 1], "timestamp": 0.12 },
+  {
+    "type": "Results",
+    "is_final": false,
+    "speech_final": false,
+    "channel": { "alternatives": [{ "transcript": "yes I stay", "confidence": 0.85 }] }
+  },
+  {
+    "type": "Results",
+    "is_final": true,
+    "speech_final": false,
+    "channel": {
+      "alternatives": [{ "transcript": "yes I stay in", "confidence": 0.94 }],
+      "detected_language": "en"
+    }
+  },
+  {
+    "type": "Results",
+    "is_final": true,
+    "speech_final": true,
+    "channel": {
+      "alternatives": [{ "transcript": "MVP Colony", "confidence": 0.97 }],
+      "detected_language": "en"
+    }
+  },
+  {
+    "type": "Results",
+    "is_final": true,
+    "speech_final": true,
+    "channel": {
+      "alternatives": [{ "transcript": "ఫీజు ఎంత", "confidence": 0.91 }],
+      "detected_language": "te"
+    }
+  },
+  { "type": "UtteranceEnd", "channel": [0, 1], "last_word_end": 2.4 }
+]

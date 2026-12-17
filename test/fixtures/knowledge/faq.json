@@ -1,0 +1,6 @@
+{ "items": [
+  { "question": "What are the class timings?", "answer": "Classes run daily from 3 PM to 9 PM." },
+  { "question": "Do you teach gymnastics?", "answer": "Yes, for children aged 3 to 15." },
+  { "question": "   ", "answer": "An answer with no question" },
+  { "question": "A question with no answer", "answer": "" }
+] }

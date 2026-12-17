@@ -1,0 +1,45 @@
+# generated from docs/03-SYSTEM-ARCHITECTURE.md: render.production.yaml
+services:
+  - type: web
+    name: app-web
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    buildCommand: npm ci && npm run build:web
+    startCommand: npm run start:web
+    preDeployCommand: npm run db:migrate
+    healthCheckPath: /healthz
+    envVars:
+      - fromGroup: app-shared
+      - { key: SERVICE, value: web }
+  - type: web
+    name: app-voice
+    runtime: node
+    region: singapore
+    plan: 1c-2g
+    numInstances: 1
+    buildCommand: npm ci
+    startCommand: npm run start:voice
+    healthCheckPath: /healthz
+    maxShutdownDelaySeconds: 300
+    envVars:
+      - fromGroup: app-shared
+      - { key: SERVICE, value: voice }
+      - { key: VOICE_MAX_CALLS, value: "40" }
+  - type: worker
+    name: app-worker
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    buildCommand: npm ci
+    startCommand: npm run start:worker
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - fromGroup: app-shared
+      - { key: SERVICE, value: worker }
+envVarGroups:
+  - name: app-shared
+    envVars:
+      - { key: NODE_VERSION, value: "24" }
+      - { key: LOG_LEVEL, value: info }
+      - { key: STREAM_SIGNING_KEY, generateValue: true }

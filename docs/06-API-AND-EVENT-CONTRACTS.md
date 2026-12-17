@@ -492,7 +492,8 @@ export const PlatformOverview = z.object({ active_calls: z.number(), capacity: z
   open_requests: z.number().int(), low_credits: z.array(z.object({ tenant_id: Id, name: z.string(), credits_left: z.number().int(), alert: CreditAlert })),
   money_month: z.object({ revenue_paise: z.number(), cost_paise: z.number(), profit_paise: z.number(), margin_pct: z.number().nullable() }).nullable(), // null for the `support` role
   providers: z.array(z.object({ name: z.string(), state: z.enum(['ok', 'degraded', 'down']), p95_ms: z.number().nullable(), error_rate: z.number() })),
-  workers: z.array(z.object({ worker_id: z.string(), service: z.string(), active_calls: z.number(), capacity: z.number(), draining: z.boolean(), seen_at: IsoTime })) });
+  workers: z.array(z.object({ worker_id: z.string(), service: z.string(), active_calls: z.number(), capacity: z.number(), draining: z.boolean(), seen_at: IsoTime })),
+  alerts: z.array(z.object({ key: z.string(), severity: z.enum(['warn', 'page']), text: z.string(), started_at: IsoTime })).default([]) });
 export const ComplianceRulePatch = z.object({ earliest: HourMin, latest: HourMin, allowed_series: z.array(z.string()).min(1), requires_a2p_declaration: z.boolean(),
   inquiry_valid_days: z.number().int().min(0), dnd_valid_days: z.number().int().min(1), max_attempts_per_day: z.number().int().min(1), source_note: z.string().min(10) });
 export const AuditPage = page(z.object({ id: z.number(), tenant_id: Id.nullable(), actor_user_id: Id.nullable(), actor_kind: z.string(), action: z.string(), target: z.string().nullable(), detail: z.unknown(), created_at: IsoTime }));
@@ -514,17 +515,20 @@ export const AgentRow = z.object({ id: Id, name: z.string(), direction: z.string
   missions: z.array(Mission.pick({ id: true, label: true, direction: true, purpose: true })),
   calls_7d: z.number(), win_rate_7d: z.number().nullable(), quality_7d: z.number().nullable(), updated_at: IsoTime });
 export const AgentList = z.object({ items: z.array(AgentRow) });
-export const AgentDetail = z.object({ agent: AgentRow, draft: z.object({ version_id: Id, spec: AgentSpec }).nullable(), live: z.object({ version_id: Id, version: z.number().int(), spec: AgentSpec }).nullable(),
+export const AgentDetail = z.object({ agent: AgentRow, draft: z.object({ version_id: Id, spec: AgentSpec, spec_hash: z.string() }).nullable(), live: z.object({ version_id: Id, version: z.number().int(), spec: AgentSpec, spec_hash: z.string() }).nullable(),
   problems: z.array(z.object({ path: z.string(), message: z.string() })) });
-export const DraftSave = z.object({ spec: AgentSpec, base_hash: z.string() }); // 409 conflict when the draft changed underneath
+export const DraftSave = z.object({ spec: AgentSpec, base_hash: z.string() }); // base_hash = the `spec_hash` the editor started from; 409 conflict when the draft changed underneath
 export const PublishResult = z.object({ version_id: Id, version: z.number().int(), prewarm_lines: z.number().int() });
+// History for the Versions tab, newest first. `reason`: why this version was made live again (the text given to a rollback), null otherwise. `published_by_name`: a person, null for a draft or a removed user.
+export const VersionRow = z.object({ id: Id, version: z.number().int(), status: z.string(), source: z.string(), spec: AgentSpec, published_at: IsoTime.nullable(), published_by_name: z.string().nullable(), reason: z.string().nullable() });
+export const VersionList = z.object({ items: z.array(VersionRow) });
 export const RollbackBody = z.object({ version_id: Id, reason: z.string().min(5) });
 export const AgentPatch = z.object({ name: z.string().min(1).max(60), archived: z.boolean() }).partial(); // archiving is refused while a campaign or number uses it
 // "Add a job" and "draft the translation" in the studio. Nothing is saved: the screen puts the answer into the draft, where a person checks it.
 export const DraftHelp = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('job'), text: z.string().min(5).max(2000) }),                                                    // "remind parents three days before the fee is due"
   z.object({ kind: z.literal('translate'), from: Lang, to: Lang, texts: z.record(z.string(), z.string().max(600)).refine((m) => Object.keys(m).length <= 60) })]);
-export const DraftHelpReply = z.object({ mission: Mission.nullable(), new_fields: z.array(FieldDef), texts: z.record(z.string(), z.string()), questions: z.array(z.string()) });
+export const DraftHelpReply = z.object({ mission: Mission.nullable(), new_fields: z.array(FieldDef), texts: z.record(z.string(), z.string()), questions: z.array(z.string()) }); // texts: for `job`, new lines keyed `lines.<key>.text.<lang>`; for `translate`, the keys that were sent (a key that cannot be translated safely is left out and a question names it)
 export const PreviewTurn = z.object({ version_id: Id, mission: Key, history: z.array(z.object({ role: z.enum(['agent', 'customer']), text: z.string() })).max(60), utterance: z.string().max(500), language: Lang, fields: z.record(z.string(), z.string()) });
 export const PreviewTurnReply = z.object({ say: z.string(), node_id: z.string(), fields: z.record(z.string(), z.string()), outcome: z.string().nullable(), end_call: z.boolean(),
   facts: z.array(z.object({ chunk_id: Id, topic: z.string(), class: z.string() })), guardrail_hits: z.array(z.string()) });
@@ -563,7 +567,7 @@ export const OcrRowPage = page(OcrRow);
 export const OcrDecision = z.discriminatedUnion('action', [
   z.object({ action: z.literal('accept'), phone: z.string(), name: z.string().default('') }), z.object({ action: z.literal('reject') })]);
 export const LeadQuery = PageQuery.extend({ stage: z.string().optional(), batch_id: Id.optional(), q: z.string().max(80).optional() });
-export const LeadRow = z.object({ id: Id, phone_e164: Phone, name: z.string(), language: Lang.nullable(), attributes: z.record(z.string(), z.unknown()), stage: z.string(), consent_basis: z.string(), dnd_status: z.string(),
+export const LeadRow = z.object({ id: Id, phone_e164: z.string(), name: z.string(), language: Lang.nullable(), attributes: z.record(z.string(), z.unknown()), stage: z.string(), consent_basis: z.string(), dnd_status: z.string(),
   last_call: z.object({ id: Id, outcome: z.string().nullable(), at: IsoTime }).nullable(), created_at: IsoTime });
 export const LeadPage = page(LeadRow);
 export const TimelineItem = z.object({ kind: z.enum(['created', 'call', 'message', 'booking', 'task', 'chat', 'do_not_call']), at: IsoTime, title: z.string(), detail: z.string(), ref_id: z.string().nullable() });
@@ -573,6 +577,7 @@ export const LeadPatch = z.object({ name: z.string(), language: Lang.nullable(),
 export const DncAdd = z.object({ phones: z.array(z.string()).min(1).max(5000), reason: z.enum(['caller_request', 'complaint', 'admin', 'import']) });
 export const DncPage = page(z.object({ phone_e164: z.string(), reason: z.string(), created_at: IsoTime }));
 export const DndImport = z.object({ rows: z.array(z.object({ phone: z.string(), blocked: z.boolean() })).min(1).max(50_000), checked_at: IsoTime });
+export const DndImportResult = z.object({ ok: z.literal(true), updated: z.number().int(), ignored: z.number().int() });
 export const LeadSourceCreate = z.object({ kind: z.enum(['generic', 'meta_lead_ads', 'google_ads', 'website_form']), label: z.string(), campaign_id: Id.nullable(), field_map: z.record(z.string(), z.string()), app_secret: z.string().optional(),
   page_access_token: z.string().optional() }); // meta_lead_ads needs both: its webhook carries only a leadgen_id, the answers are fetched
 export const LeadSourceCreated = z.object({ id: Id, ingest_url: z.string() }); // the token is shown once
@@ -593,7 +598,11 @@ export const CampaignSave = z.object({
   // Lists are called in the order given: the first list is batch 1 (campaign_leads.wave = 1), the second is batch 2, and so on.
   audience: z.object({ batch_ids: z.array(Id).max(50), stages: z.array(z.string()), lead_ids: z.array(Id).max(5000) }).partial(),
 });
+export const CampaignWindow = z.object({ start: HourMin, end: HourMin, clamped: z.boolean() });
+export const CampaignCreated = z.object({ id: Id, window: CampaignWindow });
+export const CampaignUpdated = z.object({ ok: z.literal(true), window: CampaignWindow });
 export const CampaignPreview = z.object({ total: z.number(), callable_now: z.number(), blocked: z.array(z.object({ reason: BlockReason, count: z.number() })),
+  window: CampaignWindow,
   eta: z.object({ throughput_per_min: z.number(), first_pass_minutes: z.number(), finishes_at: IsoTime.nullable(), limited_by: z.enum(['concurrency', 'rate', 'window', 'credits']) }),
   credits: z.object({ low: z.number().int(), high: z.number().int(), available: z.number().int(), enough: z.boolean() }) }); // enough = available >= high
 export const CampaignRow = z.object({ id: Id, name: z.string(), kind: z.string(), mission: Key, purpose: z.string(), status: z.string(), pause_reason: z.string().nullable(), agent_id: Id, total: z.number(), pending: z.number(), active: z.number(), done: z.number(), blocked: z.number(), wins: z.number(), connect_rate: z.number().nullable(), eta_at: IsoTime.nullable(), created_at: IsoTime });
@@ -621,8 +630,12 @@ export const CallFieldsFix = z.object({ fields: z.record(Key, z.string()) }); //
 export const CallCommand = z.discriminatedUnion('command', [
   z.object({ command: z.literal('hangup') }), z.object({ command: z.literal('transfer'), to: Phone.optional() }), z.object({ command: z.literal('whisper'), text: z.string().min(1).max(300) }),
   z.object({ command: z.literal('say_line'), line: Key }), z.object({ command: z.literal('monitor_start') }), z.object({ command: z.literal('monitor_stop') })]);
+export const CallCommandRow = z.object({ id: z.string(), command: z.string(), args: z.record(z.string(), z.unknown()), handled_at: IsoTime.nullable(), result: z.string().nullable(), created_at: IsoTime });
+export const CallCommandReply = z.object({ ok: z.literal(true), id: z.string(), handled_at: IsoTime.nullable(), result: z.string().nullable() });
+export const CallCommandList = z.object({ items: z.array(CallCommandRow) });
 // last_text is null for telecallers and viewers: words of a live call are for admins and supervisors (ADR-028).
-export const LiveCalls = z.object({ items: z.array(CallRow.extend({ answered_at: IsoTime.nullable(), node_id: z.string().nullable(), last_text: z.string().nullable() })), capacity: z.number(), active: z.number() });
+export const LiveCalls = z.object({ items: z.array(CallRow.extend({ answered_at: IsoTime.nullable(), node_id: z.string().nullable(), last_text: z.string().nullable(),
+  agent_id: Id.optional(), transfer_user_id: Id.nullable().optional(), transfer_reason: z.string().nullable().optional(), last_turn_at: IsoTime.nullable().optional(), needs_person: z.string().nullable().optional() })), capacity: z.number(), active: z.number() });
 
 // ---------- calendar, messages, webhooks ----------
 export const CalendarSave = z.object({ name: z.string(), timezone: z.string(), slot_minutes: z.number().int().min(5).max(480), capacity: z.number().int().min(1), weekly_hours: z.record(z.string().regex(/^[1-7]$/), z.array(z.tuple([HourMin, HourMin]))), closed_dates: z.array(z.iso.date()) });
@@ -717,6 +730,7 @@ export const LiveEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('campaign.progress'), campaign_id: Id, pending: z.number(), active: z.number(), done: z.number(), wins: z.number() }),
   z.object({ type: z.literal('credits.updated'), alert: z.enum(['none', 'low', 'zero']) }),           // the page then reloads GET /api/v1/credits
   z.object({ type: z.literal('batch.progress'), batch_id: Id, status: z.string(), counts: z.record(z.string(), z.number()) }),
+  z.object({ type: z.literal('document.updated'), agent_id: Id, document_id: Id, status: z.string() }),         // a document of the Business Brain changed state; the page then reloads GET /api/v1/agents/:id/documents (P1-12)
 ]);
 export type LiveEvent = z.infer<typeof LiveEvent>;
 // Private channel `tenant:<tenant_id>:monitor`: admins and supervisors only.
@@ -748,7 +762,7 @@ Two audiences, never mixed in one schema. **Client schemas hold credits. Owner s
 ```ts
 // file: src/contracts/billing.ts
 import { z } from 'zod';
-import { Id, IsoTime, Lang, Phone, page } from './common.ts';
+import { Id, IsoTime, Lang, Ok, Phone, page } from './common.ts';
 
 const Count = z.number().int().min(0);
 const Paise = z.number().int().min(0);
@@ -769,7 +783,7 @@ export const PlanTerms = z.object({
 });
 export const PlanSave = PlanTerms.extend({ key: z.string().regex(/^[a-z][a-z0-9_]{1,39}$/), name: z.string().min(2).max(60), limits: LimitsPatch,
   target_margin_pct: z.number().int().min(0).max(100), internal_note: z.string().max(1000), active: z.boolean() }); // always the whole plan, so nothing is filled in by accident
-export const PlanRow = PlanSave.extend({ id: Id, clients: Count, updated_at: IsoTime });
+export const PlanRow = PlanSave.extend({ id: Id, clients: Count, updated_at: IsoTime, cost_per_minute_paise: z.number().nullable() }); // our measured cost of a connected minute for the clients on it, last 30 days; null before any minute
 export const PlanList = z.object({ items: z.array(PlanRow) });
 export const PlanOverrides = PlanTerms.partial().extend({ limits: LimitsPatch.optional() }).strict(); // "Growth, but 12 lines and 5,000 credits"
 export const PlanAssign = z.object({ plan_id: Id, overrides: PlanOverrides.default({}), when: z.enum(['now', 'next_cycle']) });
@@ -815,6 +829,7 @@ export const RevenueRow = z.object({ id: z.number(), tenant_id: Id, tenant_name:
 export const RevenueQuery = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).default(50), tenant_id: Id.optional(), unpaid: z.stringbool().default(false) });
 export const RevenuePage = page(RevenueRow);
 export const RevenuePatch = z.object({ invoice_no: z.string().max(60), payment_ref: z.string().max(80), paid: z.literal(true), canceled: z.literal(true), note: z.string().max(300) }).partial(); // paid and canceled only go one way
+export const RevenuePatched = Ok.extend({ note: z.string() }); // cancelling an invoice never takes credits back; the note says so, and is empty for other changes
 export const PlatformSettings = z.object({ contact_whatsapp: Phone.nullable(), contact_phone: Phone.nullable(), contact_email: z.email().nullable(), payment_note: z.string().max(500),
   low_credit_pct: z.number().int().min(1).max(90), credit_packs: z.array(z.object({ credits: z.number().int().min(1), price_paise: Paise })).max(6) });
 
@@ -962,7 +977,7 @@ Served by the **web** service unless marked `voice`. "Min role" is the lowest te
 | `GET /api/v1/owner/credit-requests` | owner | `PageQuery` | `OwnerRequestPage` | P0-16 |
 | `POST /api/v1/owner/credit-requests/:id/decision` | owner ⓘ | `RequestDecision` | `GrantResult` | P0-16 |
 | `GET /api/v1/owner/revenue` | owner | `RevenueQuery` | `RevenuePage` | P0-16 |
-| `PATCH /api/v1/owner/revenue/:id` | owner | `RevenuePatch` | `Ok` | P0-16 |
+| `PATCH /api/v1/owner/revenue/:id` | owner | `RevenuePatch` | `RevenuePatched` | P0-16 |
 | `GET /api/v1/owner/costs` | owner | `CostQuery` | `Pnl` | P5-10 |
 | `GET /api/v1/owner/costs.csv` | owner | `CostQuery` | text/csv | P5-10 |
 | `GET /api/v1/owner/costs/leaks` | owner | `CostQuery` | `LeakList` | P5-10 |
@@ -986,6 +1001,8 @@ Served by the **web** service unless marked `voice`. "Min role" is the lowest te
 | `PATCH /api/v1/owner/compliance-rules/:purpose` | owner | `ComplianceRulePatch` | `Ok` | P0-11 |
 | `GET /api/v1/owner/audit` | platform | `PageQuery` | `AuditPage` | P0-11 |
 
+`PATCH /api/v1/owner/compliance-rules/:purpose` answers `Ok` plus `affected_campaigns` (how many running campaigns of that purpose the new rule applies to).
+
 ### 4.2 Team, agents, knowledge
 
 | Route | Min role | Request | Response | Task |
@@ -999,6 +1016,7 @@ Served by the **web** service unless marked `voice`. "Min role" is the lowest te
 | `GET /api/v1/agents` | viewer | none | `AgentList` | P1-04 |
 | `POST /api/v1/agents` | admin | `AgentCreate` | `Created` | P1-04 |
 | `GET /api/v1/agents/:id` | viewer | none | `AgentDetail` | P1-04 |
+| `GET /api/v1/agents/:id/versions` | viewer | none | `VersionList` | P1-11 |
 | `PATCH /api/v1/agents/:id` | admin | `AgentPatch` | `Ok` | P1-04 |
 | `PATCH /api/v1/agents/:id/draft` | admin | `DraftSave` | `AgentDetail` | P1-04 |
 | `POST /api/v1/agents/:id/draft-help` | admin | `DraftHelp` | `DraftHelpReply` | P1-05 |
@@ -1028,13 +1046,13 @@ Served by the **web** service unless marked `voice`. "Min role" is the lowest te
 | `GET /api/v1/lead-batches/:id/rows` | supervisor | `PageQuery` | `OcrRowPage` | P3-06 |
 | `GET /api/v1/lead-batches/:id/rejected` | supervisor | none | text/csv | P3-02 |
 | `POST /api/v1/ocr-rows/:id/decision` | supervisor | `OcrDecision` | `Ok` | P3-06 |
-| `GET /api/v1/leads` | telecaller | `LeadQuery` | `LeadPage` | P3-02 |
-| `GET /api/v1/leads/:id` | telecaller (own) | none | `LeadDetail` | P3-02 |
+| `GET /api/v1/leads` | viewer | `LeadQuery` | `LeadPage` | P3-02 |
+| `GET /api/v1/leads/:id` | viewer (telecaller: own) | none | `LeadDetail` | P3-02 |
 | `PATCH /api/v1/leads/:id` | telecaller (own) | `LeadPatch` | `Ok` | P3-02 |
 | `DELETE /api/v1/leads/:id` | admin | none | `Ok` | P7-04 |
 | `POST /api/v1/dnc` | supervisor | `DncAdd` | `Ok` | P3-01 |
 | `GET /api/v1/dnc` | supervisor | `PageQuery` | `DncPage` | P3-01 |
-| `POST /api/v1/dnd-import` | supervisor | `DndImport` | `Ok` | P3-01 |
+| `POST /api/v1/dnd-import` | supervisor | `DndImport` | `DndImportResult` | P3-01 |
 | `POST /api/v1/lead-sources` | admin | `LeadSourceCreate` | `LeadSourceCreated` | P3-07 |
 | `GET /api/v1/lead-sources` | admin | none | `ItemList` | P3-07 |
 | `PATCH /api/v1/lead-sources/:id` | admin | `LeadSourcePatch` | `LeadSourceCreated` | P3-07 |
@@ -1046,8 +1064,8 @@ Served by the **web** service unless marked `voice`. "Min role" is the lowest te
 | Route | Min role | Request | Response | Task |
 |---|---|---|---|---|
 | `GET /api/v1/campaigns` | viewer | `PageQuery` | `CampaignPage` | P4-03 |
-| `POST /api/v1/campaigns` | supervisor ⓘ | `CampaignSave` | `Created` | P4-03 |
-| `PATCH /api/v1/campaigns/:id` | supervisor | `CampaignSave` | `Ok` | P4-03 |
+| `POST /api/v1/campaigns` | supervisor ⓘ | `CampaignSave` | `CampaignCreated` | P4-03 |
+| `PATCH /api/v1/campaigns/:id` | supervisor | `CampaignSave` | `CampaignUpdated` | P4-03 |
 | `GET /api/v1/campaigns/:id` | viewer | none | `CampaignDetail` | P4-03 |
 | `POST /api/v1/campaigns/preview` | supervisor | `CampaignSave` | `CampaignPreview` | P4-03 |
 | `POST /api/v1/campaigns/:id/action` | supervisor | `CampaignAction` | `CampaignRow` | P4-03 |
@@ -1057,7 +1075,8 @@ Served by the **web** service unless marked `voice`. "Min role" is the lowest te
 | `GET /api/v1/calls/:id` | viewer | none | `CallDetail` | P5-01 |
 | `PATCH /api/v1/calls/:id/fields` | supervisor | `CallFieldsFix` | `Ok` | P5-01 |
 | `GET /api/v1/live` | viewer | none | `LiveCalls` | P5-02 |
-| `POST /api/v1/calls/:id/commands` | supervisor | `CallCommand` | `Ok` | P5-03 |
+| `GET /api/v1/calls/:id/commands` | supervisor | none | `CallCommandList` | P5-06 |
+| `POST /api/v1/calls/:id/commands` | supervisor | `CallCommand` | `CallCommandReply` | P5-03 |
 | `GET /api/v1/calendars` | viewer | none | `ItemList` | P4-07 |
 | `POST /api/v1/calendars` | admin | `CalendarSave` | `Created` | P4-07 |
 | `PATCH /api/v1/calendars/:id` | admin | `CalendarSave` | `Ok` | P4-07 |

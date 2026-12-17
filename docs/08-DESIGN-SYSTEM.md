@@ -2,9 +2,9 @@
 
 > The brief: glass, stunning, and very fast. This file makes those three compatible. Screens are in [02-PRODUCT-REQUIREMENTS-AND-UX.md](02-PRODUCT-REQUIREMENTS-AND-UX.md).
 
-## 1. Idea: "dusk over the harbour"
+## 1. Idea: "wine after dark"
 
-The product started in Visakhapatnam, a port city, and its job is carrying voices across distance. The interface is one wide evening sky over water, seen through panes of glass. The sky is a single still image made of colour fields, and the glass panes sit over it.
+The product carries voices across distance for businesses that want to look established. The interface is one warm, wine-dark evening (blush paper by day) seen through panes of glass: deep, quiet and expensive rather than loud. The sky is a single still image made of colour fields, and the glass panes sit over it (ADR-068).
 
 **The one memorable element is the voice line.** Every live call is drawn as a horizontal thread of sound: the customer's voice rises above the thread, the agent's falls below it. The same thread is the audio player on a call page, the live lane in the monitor, the progress mark in a campaign and the logo. Nothing else on the screen moves by itself.
 
@@ -14,23 +14,31 @@ Everything around it is quiet: no gradient text, no glowing borders, no decorati
 
 Define as CSS variables in `web/src/styles/tokens.css`. Components never use raw hex values.
 
+Night is "wine after dark": warm ink with marbled wine, maroon and claret light, and cream type. Day is "blush paper": warm paper with blush marbling and ink type. Claret is the action colour in both (ADR-068, taken from the client's reference site).
+
 | Token | Night (default) | Day | Use |
 |---|---|---|---|
-| `--deep` | `#10233F` | `#DCE8F2` | page base |
-| `--tide` | `#1C4E6B` | `#B9D6E4` | second sky field |
-| `--ember` | `#E8846B` | `#F2A48F` | third sky field only, at most 35% opacity at its centre |
-| `--pane` | `rgb(12 27 49 / .62)` | `rgb(255 255 255 / .66)` | fill of every glass pane |
-| `--text` | `#F1F6FA` | `#10233F` | text |
-| `--quiet` | `#B4C8D6` | `#3F5467` | secondary text |
-| `--lamp` | `#FFC857` | `#7A4F00` | primary action, customer's voice |
-| `--lamp-ink` | `#1B1602` | `#FFFFFF` | text on `--lamp` |
-| `--reef` | `#6BDCC5` | `#0A5F52` | agent's voice, success |
-| `--ember-text` | `#FFAE98` | `#9A3A22` | "needs a person", unsure digits |
-| `--alarm` | `#FFA3A3` | `#A8211A` | errors, destructive |
+| `--deep` | `#0A0607` | `#F7F0EA` | page base |
+| `--tide` | `#4A0D1C` | `#EBC9CF` | second sky field (wine / blush) |
+| `--ember` | `#8F1D35` | `#E2A6B2` | claret sky field, at most 35% opacity at its centre |
+| `--aurora` | `#6E1426` | `#F1DCD3` | maroon sky field, top left, at most 48% |
+| `--pane` / `--pane-top` | `rgb(24 10 14 / .58)` / `rgb(48 18 26 / .58)` | `rgb(255 251 248 / .66)` / `rgb(255 255 255 / .86)` | glass fill, lit from above (top to `--pane` over 120 px) |
+| `--text` | `#F4EBE6` | `#1D1012` | text (cream / ink) |
+| `--quiet` | `#B9A4AA` | `#6B585D` | secondary text |
+| `--lamp` | `#E8C27A` | `#8A5A12` | customer's voice, "waiting", the extra-credits part of the meter |
+| `--lamp-ink` | `#1D1012` | `#FFFFFF` | text on `--lamp` |
+| `--action` / `--action-hi` | `#8F1D35` / `#C2415F` | `#6E1426` / `#A8264A` | primary button (a vertical gradient between the two), active nav and tab marks |
+| `--action-ink` | `#FFFFFF` | `#FFFFFF` | text on the primary button |
+| `--focus` | `#E9B8C0` | `#8F1D35` | keyboard focus ring, focused field border |
+| `--reef` | `#7FD1AE` | `#1F6B4F` | agent's voice, success |
+| `--ember-text` | `#F0A3B5` | `#A02848` | "needs a person", unsure digits |
+| `--alarm` | `#FF8A80` | `#B3261E` | errors, destructive |
+
+Surface tokens with no text meaning: `--edge` and `--edge-strong` (hairlines), `--shine` (the lit top edge of glass), `--shadow`, `--row` (a list row's fill), `--hover`, `--field` (inputs), `--btn` (plain buttons).
 
 Rules: one primary button per view. Status is never colour alone; it always has a word. Charts use `--reef`, `--lamp`, `--ember-text` and `--quiet` in that order, at most four series.
 
-**Contrast, calculated** for the worst sky pixel behind a pane (tide + 35% ember): every text colour above reaches at least **5.9:1** in both themes. On the **bare sky** only `--text` passes (5.6:1), so nothing else may be placed outside a pane. P0-08 ships this calculation as a test; a token change that breaks it fails the build.
+**Contrast, calculated** for the worst sky pixel behind a pane (tide + 35% ember): every text colour above reaches at least **4.5:1** in both themes, and `--action-ink` reaches it on both ends of the button gradient. On the **bare sky** only `--text` passes (5.6:1), so nothing else may be placed outside a pane. P0-08 ships this calculation as a test; a token change that breaks it fails the build.
 
 ## 3. Glass that does not cost frames
 
@@ -42,14 +50,15 @@ Rules: one primary button per view. Status is never colour alone; it always has 
 | **Painted glass** | the translucent `--pane` fill only; the sky behind is already soft, so there is nothing to blur | every card, panel and table container | unlimited |
 
 ```css
-.pane       { background: var(--pane); border: 1px solid color-mix(in oklab, var(--text) 14%, transparent); box-shadow: inset 0 1px 0 color-mix(in oklab, var(--text) 18%, transparent); }
-.pane-real  { composes: pane; backdrop-filter: blur(18px) saturate(140%); }
-@media (prefers-reduced-transparency: reduce) { .pane, .pane-real { background: var(--deep); backdrop-filter: none; } }
+.pane      { background: linear-gradient(180deg, var(--pane-top), var(--pane) 120px); border: 1px solid var(--edge); border-radius: 20px;
+             box-shadow: inset 0 1px 0 var(--shine), 0 1px 2px var(--shadow), 0 24px 48px -28px var(--shadow); }
+.pane-real { background: var(--pane); border: 1px solid var(--edge); backdrop-filter: blur(22px) saturate(160%); }
+@media (prefers-reduced-transparency: reduce) { .pane, .pane-real, .sidebar, .topbar, dialog.dialog { background: var(--deep); backdrop-filter: none; } }
 ```
 
-(`composes` is shown for meaning; in Tailwind write it as an `@utility`.)
+Shadows are painted once and never animated. On a phone the bottom bar and top bar are 82 to 86% `--deep`, so text scrolling under them never shows through.
 
-- The sky is one fixed element with three radial colour fields, painted once. It never animates and is not an image file.
+- The sky is one fixed element with four radial colour fields, painted once. It never animates and is not an image file.
 - Rows inside a table or list have **no** pane, shadow or filter; only a hover fill.
 - Panes are never nested. A group inside a pane is separated by space or one hairline.
 - Never animate blur, box-shadow, width or height. Only `transform` and `opacity`.
@@ -58,21 +67,21 @@ Rules: one primary button per view. Status is never colour alone; it always has 
 
 | Role | Family | Size / line / weight |
 |---|---|---|
-| Page title | Anek Latin | 30 / 36 / 600 |
-| Section title | Anek Latin | 20 / 28 / 600 |
-| Body | Anek Latin | 16 / 24 / 400 |
-| Small | Anek Latin | 14 / 20 / 400 |
-| Figures in tables | Anek Latin, `font-variant-numeric: tabular-nums` | as body |
+| Page title (`h1`), headline figures (`.figure`) | Instrument Serif | 40 / 44 / 400 (32 / 36 on a phone) |
+| Section title (`h2`) | Instrument Sans | 17 / 24 / 600 |
+| Body | Instrument Sans | 15 / 24 / 400; the sentence under a page title 16 / 26 |
+| Small, labels, table heads | Instrument Sans | 13 / 20 (labels 600) |
+| Figures in tables and charts | Instrument Sans, `font-variant-numeric: tabular-nums` | as body |
 
-**Why Anek:** it is one family drawn together for Latin, Telugu, Devanagari, Tamil, Kannada, Malayalam, Bengali, Gujarati and Gurmukhi (open licence, variable weight). A transcript that mixes "fees ఎంత" with English looks like one voice instead of two fonts fighting. Self-host per script with `unicode-range`, so a script is downloaded only when its letters appear. Real file sizes: Latin 45 KB, Tamil 51 KB, Telugu 140 KB, Devanagari 257 KB. Use the **weight axis only**: adding the width axis makes Latin 104 KB and breaks the budget in §10. Telugu needs a line height of at least 1.6: use `:lang(te) { line-height: 1.65 }`.
+**Why (ADR-068):** Anek Latin was never bundled, so the screens were drawn in each device's system font and looked like a demo. Instrument Sans is a quiet, precise grotesk for everything you read and press; Instrument Serif gives page titles one calm, editorial voice. Both are open licence and self-hosted from `@fontsource`; only Latin is downloaded on an English screen (Sans 30 KB + Serif 21 KB = 51 KB, within §10). Indian scripts still use **Anek Telugu, Devanagari and Tamil** through `:lang()`, with their line heights: Telugu at least 1.6 (`:lang(te) { line-height: 1.65 }`).
 
-Sentence case everywhere. No capitals for labels, no letter-spacing tricks, no monospace.
+Sentence case everywhere. No capitals for labels, no monospace. Titles are the only serif text.
 
 ## 5. Space, shape, layout
 
 - 4 px grid: 4, 8, 12, 16, 24, 32, 48.
-- Radius says what a thing is: 20 for a page-level pane, 12 for a control or a dialog, full for a person or a live call. Table rows have none.
-- Side bar 232 px, collapsible to 64; below 900 px it becomes a bottom bar with five items.
+- Radius says what a thing is: 20 for a page-level pane and a dialog, 14 for a row inside a pane, 12 for a control, full for a status, a person or a live call. Table rows have none.
+- Side bar 248 px, collapsible to 64; below 900 px it becomes a bottom bar with five items.
 - Content is left-aligned, maximum 1320 px. Text columns never exceed 70 characters.
 
 ```text

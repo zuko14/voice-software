@@ -1,0 +1,45 @@
+[
+  {
+    "type": "TurnInfo",
+    "request_id": "req-1",
+    "sequence_id": 1,
+    "event": "StartOfTurn",
+    "turn_index": 0,
+    "transcript": ""
+  },
+  {
+    "type": "TurnInfo",
+    "request_id": "req-1",
+    "sequence_id": 2,
+    "event": "Update",
+    "turn_index": 0,
+    "transcript": "what are your"
+  },
+  {
+    "type": "TurnInfo",
+    "request_id": "req-1",
+    "sequence_id": 3,
+    "event": "EagerEndOfTurn",
+    "turn_index": 0,
+    "transcript": "what are your batch timings",
+    "end_of_turn_confidence": 0.52
+  },
+  {
+    "type": "TurnInfo",
+    "request_id": "req-1",
+    "sequence_id": 4,
+    "event": "TurnResumed",
+    "turn_index": 0,
+    "transcript": "what are your batch timings for"
+  },
+  {
+    "type": "TurnInfo",
+    "request_id": "req-1",
+    "sequence_id": 5,
+    "event": "EndOfTurn",
+    "turn_index": 0,
+    "transcript": "what are your batch timings for kids",
+    "end_of_turn_confidence": 0.91,
+    "trigger": "model"
+  }
+]

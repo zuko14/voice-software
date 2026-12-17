@@ -208,7 +208,7 @@ Because nodes are ordered and conditions only read known fields, the flow is a D
 | How are two people, two different jobs, at the same moment handled? | Each call is one `CallSession` with its own mission, fields, history and language. Nothing mutable is shared between sessions; only the read-only `Brain` is. P7-01 proves it with mixed missions and checks that no word of one call appears in another |
 | How are lines shared between campaigns? | `claim_dials` gives each free line to the campaign using the smallest part of its own limit, so a reminder campaign and an invitation campaign run side by side from the first minute. Priority decides only between campaigns that are equally busy |
 
-**Field acceptance.** The model proposes values; `acceptFields(spec, proposed, customerText, now)` in `src/voice/fields.ts` decides:
+**Field acceptance.** The model proposes values; `acceptFields(spec, proposed, customerText, now, tz, known)` in `src/voice/fields.ts` decides (`known` = what is already accepted; it changes only when the new value is heard in the last turn):
 
 | Type | Accept when |
 |---|---|
@@ -288,7 +288,7 @@ The silence clock uses the local energy VAD, not transcript arrival, so a slow S
 
 ```text
 EnergyVad, per 20 ms window: rms_db; noise = ema(noise, rms_db, 0.02) while not speech
-speech if rms_db > noise + 9 dB for ≥ 3 windows; silence if below noise + 5 dB
+speech if rms_db > noise + 9 dB for > 3 windows; silence if below noise + 5 dB
 ```
 
 Plivo frames are about 20 ms, but any size must work: cut the byte stream into 20 ms windows and timestamp by sample position, not arrival time. If neither a final nor a partial exists when silence is reached (a cough, traffic), do nothing.

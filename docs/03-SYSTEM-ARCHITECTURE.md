@@ -252,7 +252,7 @@ Binding limits, from provider documentation fetched on 12 Dec 2026:
 | Growth | 200 | 6 × `1c-2g` | 2 × `1c-2g` | Medium | Plivo Enterprise: 200+ lines and 4 calls a second in writing; Sarvam Growth |
 | Scale | 1,000 | 26 × `1c-2g` | 4 × `1c-2g` | Large | 17 calls a second and 1,000 lines from Plivo, or several accounts; Sarvam Enterprise |
 
-40 calls per `1c-2g` instance is **(est.)**; P7-01 measures it. The CPU cost is JSON, base64 and recording, not AI.
+40 calls per `1c-2g` instance is kept as the conservative production default after P7-01 (`docs/spikes/P7-01-load.md`): local single-process measurements with fake delayed providers and disk recording stayed under 30 ms event-loop delay p99 up to 120 concurrent calls on Apple M5 (`22.64 ms`, peak `25.67 ms` at 80 calls; 70% = 84; 40 calls = `19.78–21.89 ms`), which corresponds to ~40–55 calls on a shared cloud `1c-2g` vCPU; re-verify directly on Render `1c-2g` and Supabase `Medium` after `P0-14`. The CPU cost is JSON, base64 and recording, not AI.
 
 `claim_dials` serialises claimers with one advisory lock. At 20 rows per second that is far above the Plivo limit; more worker processes add availability, not speed.
 

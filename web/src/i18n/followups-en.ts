@@ -1,0 +1,111 @@
+// Plain-English strings for Follow-ups and Chats (02 §5.12, §5.13, 08 §9).
+export const f = {
+  followUps: {
+    title: 'Follow-ups',
+    summary: (open: number, urgent: number) =>
+      open === 0
+        ? 'All caught up. No follow-ups waiting right now.'
+        : urgent > 0
+          ? `${open.toLocaleString('en-IN')} waiting. ${urgent.toLocaleString('en-IN')} urgent.`
+          : `${open.toLocaleString('en-IN')} waiting.`,
+    nextRegion: 'Next follow-up',
+    nextHeading: 'Next person to follow up',
+    moreHeading: 'More follow-ups',
+    empty: 'No follow-ups match this view.',
+    loadMore: 'Show more',
+    urgent: 'Urgent',
+    due: 'Due',
+    statuses: {
+      open: 'Open',
+      done: 'Done',
+      dismissed: 'Dismissed',
+    } as Record<string, string>,
+    kinds: {
+      hot_lead: 'Hot lead',
+      callback: 'Promised callback',
+      question: 'Question without an answer',
+      complaint: 'Complaint',
+      ticket: 'Request',
+      check_result: 'Please check',
+    } as Record<string, string>,
+    filters: {
+      status: 'Status',
+      kind: 'Kind',
+      allKinds: 'All kinds',
+      mineOnly: 'Only assigned to me',
+    },
+    actions: {
+      call: 'Call',
+      whatsapp: 'WhatsApp',
+      done: 'Done',
+      reopen: 'Reopen',
+      teach: 'Teach the agent this',
+      assign: 'Assigned to',
+      unassigned: 'Unassigned',
+      openCall: 'Open call',
+    },
+    undoBanner: (name: string) => (name ? `Marked done for ${name}.` : 'Follow-up marked done.'),
+    undo: 'Undo',
+    teach: {
+      title: 'Teach the agent this',
+      asked: 'Question asked',
+      agent: 'Agent',
+      fact: 'What should the agent say?',
+      topic: 'Short topic key',
+      topicHelp: 'Lowercase letters, numbers, and underscores only (e.g. weekend_classes).',
+      cls: 'Where it belongs',
+      classes: {
+        verified: 'Can say',
+        conditional: 'Only if asked',
+        forbidden: 'Never',
+      },
+      triggers: 'Ask phrases',
+      triggersHelp: 'Words the caller says to unlock this answer, separated by commas.',
+      save: 'Save and approve',
+      cancel: 'Cancel',
+      saved: 'Fact saved and approved.',
+      needFact: 'Write what the agent should say.',
+      needAgent: 'Choose an agent first.',
+      noAgents: 'Create an agent before teaching it a fact.',
+    },
+  },
+  chats: {
+    title: 'Chats',
+    summary: (total: number, human: number) =>
+      total === 0
+        ? 'No WhatsApp conversations yet.'
+        : `${total.toLocaleString('en-IN')} ${total === 1 ? 'conversation' : 'conversations'}${human > 0 ? ` · ${human.toLocaleString('en-IN')} with your team` : ''}.`,
+    empty: 'No WhatsApp conversations yet.',
+    conversationRegion: 'Conversation',
+    pickOne: 'Choose a conversation to read messages and recent calls.',
+    backToList: 'All chats',
+    loadMore: 'Show more',
+    statuses: {
+      agent: 'Agent answering',
+      human: 'You have this chat',
+      closed: 'Closed',
+    } as Record<string, string>,
+    takeOver: "I'll take over",
+    giveBack: 'Give back',
+    reopenChat: 'Reopen for agent',
+    closeChat: 'Close',
+    recentCallsTitle: 'Recent calls with this person',
+    loadingCalls: 'Loading recent calls…',
+    callsError: 'Could not load recent calls.',
+    noCalls: 'No calls with this person yet.',
+    windowOpen: 'Free text allowed until',
+    windowClosed: 'The 24-hour window has ended. Only approved templates can be sent now.',
+    templatesTitle: 'Approved WhatsApp templates',
+    loadingTemplates: 'Loading templates…',
+    templatesError: 'Could not load templates.',
+    noTemplates: 'No approved WhatsApp templates yet.',
+    replyLabel: 'Reply',
+    replyPlaceholder: 'Write a WhatsApp reply…',
+    send: 'Send',
+    roles: {
+      customer: 'Customer',
+      agent: 'Agent',
+      person: 'Team',
+    } as Record<string, string>,
+  },
+} as const;

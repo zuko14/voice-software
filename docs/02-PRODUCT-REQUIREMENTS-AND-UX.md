@@ -302,9 +302,9 @@ WhatsApp conversations the agent is having, with the calls of the same person ab
 |---|---|
 | Enough | quiet, as above |
 | Low (under 15%) | yellow band across the top of the page: "182 credits left. That is about 1 day at your speed." Button **Request extra credits**. Can be closed for a day |
-| Used up | red band that cannot be closed: "Credits are used up. 3 campaigns are paused. People who call you are still answered." Same button |
+| Used up | red band that cannot be closed: "Credits are used up. Campaigns that need credits are paused. People who call you are still answered." (the summary holds no count of paused campaigns, so none is said) Same button |
 | Asked | the band says "You asked for 2,000 credits at 4:20 pm. We are on it." with the contact buttons |
-| Granted | green for 10 s: "2,000 credits added. 3 campaigns are running again." |
+| Granted | green for 10 s: "2,000 credits added. Paused campaigns are running again." (the second sentence only if they ticked the box; the count is only for the owner) |
 | Plan not started | "Your plan has not started yet. You can set everything up and talk to your agent here." |
 | Month ended, invoice unpaid | "Your December invoice is open, so new monthly credits are waiting. Extra credits still work." with the contact buttons |
 
