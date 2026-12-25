@@ -446,7 +446,10 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
     unsureFields = unsure(spec, liveFields, value.reread, customerWords, call.timezone);
   }
 
-  const saved = await deps.db.query<{ id: string }>(
+  // All or nothing: the summary marks the call as finished, so what follows from it (tasks, stage, webhooks, evaluation) must not be lost to an error in between.
+  await deps.db.tx(async (tx) => {
+  const inTx: Deps = { ...deps, db: tx };
+  const saved = await tx.query<{ id: string }>(
     `update public.calls
      set intent = $2,
          interest_score = $3,
@@ -464,7 +467,7 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
   const who = call.lead_name?.trim() || (call.customer_phone === 'anonymous' ? 'Caller' : call.customer_phone);
 
   // Check if a booking was confirmed during this call.
-  const confirmedBookings = await deps.db.query(
+  const confirmedBookings = await tx.query(
     `select 1 from public.appointments where tenant_id = $1 and call_id = $2 and status = 'confirmed' limit 1`,
     [call.tenant_id, call.id],
   );
@@ -481,7 +484,7 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
     || call.transfer_reason === 'no_agent_available';
 
   if ((interestScore >= 80 && !isBooked) || askedForPersonUnavailable) {
-    await createTask(deps, {
+    await createTask(inTx, {
       tenantId: call.tenant_id,
       kind: 'hot_lead',
       title: `Hot lead: ${who}`.slice(0, 200),
@@ -503,7 +506,7 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
         if (cbDue) break;
       }
     }
-    await createTask(deps, {
+    await createTask(inTx, {
       tenantId: call.tenant_id,
       kind: 'callback',
       title: `Call back ${who}`.slice(0, 200),
@@ -524,7 +527,7 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
         || (t.guardrail_hits ?? []).includes('forbidden_phrase'),
     );
   if (hadUnansweredQuestion) {
-    await createTask(deps, {
+    await createTask(inTx, {
       tenantId: call.tenant_id,
       kind: 'question',
       title: `Unanswered question from ${who}`.slice(0, 200),
@@ -541,7 +544,7 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
     || intent === 'abusive'
     || Boolean(call.metrics?.complaint)
   ) {
-    await createTask(deps, {
+    await createTask(inTx, {
       tenantId: call.tenant_id,
       kind: 'complaint',
       title: `Complaint from ${who}`.slice(0, 200),
@@ -556,7 +559,7 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
     || Boolean(call.metrics?.ticket_requested)
     || turns.some((t) => t.role === 'system' && /create_ticket|custom_action_failed/i.test(t.text));
   if (hadTicketOrActionFail) {
-    await createTask(deps, {
+    await createTask(inTx, {
       tenantId: call.tenant_id,
       kind: 'ticket',
       title: `Follow-up ticket for ${who}`.slice(0, 200),
@@ -572,7 +575,7 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
   });
   if (unsureTimeOrPhone.length > 0) {
     const dueAt = parseCheckDueAt(spec, unsureTimeOrPhone, liveFields, rereadFields, call.timezone, call.work_start, now);
-    await createTask(deps, {
+    await createTask(inTx, {
       tenantId: call.tenant_id,
       kind: 'check_result',
       title: `Please check ${unsureTimeOrPhone.join(', ')} for ${who}`.slice(0, 200),
@@ -599,19 +602,19 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
       nextStage = 'contacted';
     }
     if (nextStage) {
-      const moved = await deps.db.query(
+      const moved = await tx.query(
         `update public.leads set stage = $2 where tenant_id = $1 and id = $3 and deleted_at is null and stage is distinct from $2 returning id`,
         [call.tenant_id, nextStage, call.lead_id],
       );
       if (moved.length) {
-        await emitWebhook(deps.db, call.tenant_id, 'lead.updated', { lead_id: call.lead_id, stage: nextStage, previous_stage: call.lead_stage, call_id: call.id }, now);
+        await emitWebhook(tx, call.tenant_id, 'lead.updated', { lead_id: call.lead_id, stage: nextStage, previous_stage: call.lead_stage, call_id: call.id }, now);
       }
     }
   }
 
   // CRM webhook `call.completed`
   await emitCallCompletedWebhook(
-    deps.db,
+    tx,
     now,
     {
       ...call,
@@ -625,10 +628,6 @@ export async function finalizeCall(deps: Deps, callId: string): Promise<void> {
     },
   );
 
-  await enqueue(deps.db, 'improve.evaluate', { call_id: call.id }, {
-    tenantId: call.tenant_id,
-    dedupe: call.id,
-  }).catch((err) => {
-    log.warn({ callId: call.id, err: String(err) }, 'enqueue_evaluate_failed');
+  await enqueue(tx, 'improve.evaluate', { call_id: call.id }, { tenantId: call.tenant_id, dedupe: call.id });
   });
 }

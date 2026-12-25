@@ -72,6 +72,13 @@ export const education: Draft = {
     opening: ["Hello! I'm IRA from Pace Creators Dance Academy. Is this a good time to speak for a minute?",
       'హలో! నేను Pace Creators Dance Academy నుండి IRA ని. ఒక్క నిమిషం మాట్లాడటానికి ఇది మంచి సమయమేనా?',
       'हेलो! यह Pace Creators Dance Academy से IRA है। क्या अभी एक मिनट बात करने का अच्छा समय है?'],
+    // Pace Creators approved these words (src/script.js), so they stay exactly as they are; other clients get the shared, more relaxed lines.
+    still_there: ['Hello, are you still there?', 'హలో, మీరు ఇంకా లైన్‌లో ఉన్నారా?', 'हेलो, क्या आप अभी भी लाइन पर हैं?'],
+    silence_end: ['I think the line is not clear right now. We will call you back later. Have a wonderful day!', 'ప్రస్తుతం లైన్ సరిగా వినిపించడం లేదు. మేము తర్వాత మళ్లీ మీకు కాల్ చేస్తాము. మీ రోజు శుభంగా గడవాలి!', 'लगता है अभी लाइन साफ़ नहीं है। हम आपको बाद में फिर से कॉल करेंगे। आपका दिन शुभ हो!'],
+    error: ['Sorry, the line seems to be having some trouble. Our academy team will call you back shortly. Thank you, and have a wonderful day!', 'క్షమించండి, లైన్‌లో ఏదో సమస్య ఉన్నట్లుంది. మా అకాడమీ బృందం త్వరలో మీకు తిరిగి కాల్ చేస్తుంది. ధన్యవాదాలు, మీ రోజు శుభంగా గడవాలి!', 'माफ़ कीजिए, लाइन में कुछ दिक्कत लग रही है। हमारी अकादमी की टीम जल्द ही आपको वापस कॉल करेगी। धन्यवाद, आपका दिन शुभ हो!'],
+    ack_2: ['Alright.', 'అలాగే.', 'जी, ठीक है।'],
+    team_callback: ["That's a good question. I will ask our academy team to call you back with the exact details.", 'మంచి ప్రశ్న. ఖచ్చితమైన వివరాలతో మా అకాడమీ బృందం మీకు తిరిగి కాల్ చేసేలా నేను చూస్తాను.', 'यह अच्छा सवाल है। हमारी अकादमी की टीम सही जानकारी के साथ आपको वापस कॉल करेगी।'],
+    dnc: ['Understood. We will not call you again. Sorry for the trouble, and have a wonderful day!', 'అర్థమైంది. మేము మళ్లీ మీకు కాల్ చేయము. ఇబ్బందికి క్షమించండి, మీ రోజు శుభంగా గడవాలి!', 'जी, ठीक है। हम आपको दोबारा कॉल नहीं करेंगे। असुविधा के लिए क्षमा करें, आपका दिन शुभ हो!'],
     ask_location: ['May I know which area of Visakhapatnam you are staying in?', 'మీరు విశాఖపట్నంలో ఏ ప్రాంతంలో ఉంటున్నారో తెలుసుకోవచ్చా?', 'कृपया बताइए, आप विशाखापत्तनम के किस इलाके में रहते हैं?'],
     intro: ['Pace Creators is a professional dance and gymnastics academy located in Ram Nagar, Visakhapatnam, exclusively for children aged three to fifteen years. Our classes run daily from three PM to nine PM, with each child attending a one-hour class.',
       'Pace Creators అనేది విశాఖపట్నంలోని రామ్ నగర్‌లో ఉన్న ప్రొఫెషనల్ డాన్స్ మరియు జిమ్నాస్టిక్స్ అకాడమీ, ఇది మూడు నుండి పదిహేను సంవత్సరాల పిల్లల కోసం మాత్రమే. మా తరగతులు ప్రతిరోజూ మధ్యాహ్నం మూడు గంటల నుండి రాత్రి తొమ్మిది గంటల వరకు నడుస్తాయి, ప్రతి పిల్లవాడు ఒక గంట తరగతికి హాజరవుతారు.',

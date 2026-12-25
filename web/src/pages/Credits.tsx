@@ -121,11 +121,11 @@ function Answers() {
 export function CreditsPage() {
   const role = useRole();
   const reports = role === 'admin' || role === 'supervisor'; // the usage and history routes need a supervisor (06 section 4.1)
-  const section = (id: string, title: string, body: ReactNode) => <section className="stack" aria-labelledby={id}><h2 id={id}>{title}</h2>{body}</section>;
+  const section = (id: string, title: string, body: ReactNode) => <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-labelledby={id}><h2 id={id}>{title}</h2>{body}</section>;
   return (
     <div className="stack">
       <h1>{t.credits.title}</h1>
-      <CreditsBar size="page" />
+      <div className="pane" style={{ padding: 'var(--pad)' }}><CreditsBar size="page" /></div>
       {section('plan-h', t.credits.page.plan, <Plan />)}
       {reports && section('used-h', t.credits.page.used, <Used />)}
       {reports && section('every-h', t.credits.page.every, <History />)}

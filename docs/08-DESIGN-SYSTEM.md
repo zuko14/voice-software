@@ -2,9 +2,11 @@
 
 > The brief: glass, stunning, and very fast. This file makes those three compatible. Screens are in [02-PRODUCT-REQUIREMENTS-AND-UX.md](02-PRODUCT-REQUIREMENTS-AND-UX.md).
 
-## 1. Idea: "wine after dark"
+## 1. Idea: "daylight"
 
-The product carries voices across distance for businesses that want to look established. The interface is one warm, wine-dark evening (blush paper by day) seen through panes of glass: deep, quiet and expensive rather than loud. The sky is a single still image made of colour fields, and the glass panes sit over it (ADR-068).
+Kremark carries voices across distance for businesses that want to look established. The interface is a gallery in the morning: porcelain walls, soft window light, clear glass, and ink. It is light for everyone by default; the dark companion is the same room at night, and only the person can choose it (Account, "Appearance": light, dark, or follow the device; kept in this browser) (ADR-069).
+
+Two voices, two materials: **sapphire is the agent, champagne is the customer.** The same pair runs through the voice line, the credits tube, the charts and the owner's money ribbon, where champagne is what was kept.
 
 **The one memorable element is the voice line.** Every live call is drawn as a horizontal thread of sound: the customer's voice rises above the thread, the agent's falls below it. The same thread is the audio player on a call page, the live lane in the monitor, the progress mark in a campaign and the logo. Nothing else on the screen moves by itself.
 
@@ -14,31 +16,37 @@ Everything around it is quiet: no gradient text, no glowing borders, no decorati
 
 Define as CSS variables in `web/src/styles/tokens.css`. Components never use raw hex values.
 
-Night is "wine after dark": warm ink with marbled wine, maroon and claret light, and cream type. Day is "blush paper": warm paper with blush marbling and ink type. Claret is the action colour in both (ADR-068, taken from the client's reference site).
+Daylight is porcelain, obsidian and sapphire with one warm metal, champagne (ADR-069). The primary button is obsidian in light and pearl in dark.
 
-| Token | Night (default) | Day | Use |
+| Token | Light (default) | Dark | Use |
 |---|---|---|---|
-| `--deep` | `#0A0607` | `#F7F0EA` | page base |
-| `--tide` | `#4A0D1C` | `#EBC9CF` | second sky field (wine / blush) |
-| `--ember` | `#8F1D35` | `#E2A6B2` | claret sky field, at most 35% opacity at its centre |
-| `--aurora` | `#6E1426` | `#F1DCD3` | maroon sky field, top left, at most 48% |
-| `--pane` / `--pane-top` | `rgb(24 10 14 / .58)` / `rgb(48 18 26 / .58)` | `rgb(255 251 248 / .66)` / `rgb(255 255 255 / .86)` | glass fill, lit from above (top to `--pane` over 120 px) |
-| `--text` | `#F4EBE6` | `#1D1012` | text (cream / ink) |
-| `--quiet` | `#B9A4AA` | `#6B585D` | secondary text |
-| `--lamp` | `#E8C27A` | `#8A5A12` | customer's voice, "waiting", the extra-credits part of the meter |
-| `--lamp-ink` | `#1D1012` | `#FFFFFF` | text on `--lamp` |
-| `--action` / `--action-hi` | `#8F1D35` / `#C2415F` | `#6E1426` / `#A8264A` | primary button (a vertical gradient between the two), active nav and tab marks |
-| `--action-ink` | `#FFFFFF` | `#FFFFFF` | text on the primary button |
-| `--focus` | `#E9B8C0` | `#8F1D35` | keyboard focus ring, focused field border |
-| `--reef` | `#7FD1AE` | `#1F6B4F` | agent's voice, success |
-| `--ember-text` | `#F0A3B5` | `#A02848` | "needs a person", unsure digits |
-| `--alarm` | `#FF8A80` | `#B3261E` | errors, destructive |
+| `--deep` | `#F1F4F9` | `#090E17` | page base |
+| `--tide` | `#DEE8F5` | `#10203A` | sky field at the foot of the page |
+| `--ember` | `#C7D7ED` | `#1C3A68` | sky field, top right, at most 34% at its centre |
+| `--aurora` | `#FFFFFF` | `#16243B` | window light, top left |
+| `--pane-top` | `rgb(255 255 255 / .96)` | `rgb(36 49 72 / .8)` | painted glass, where the light falls |
+| `--pane` | `rgb(255 255 255 / .7)` | `rgb(20 29 45 / .74)` | painted glass, away from the light |
+| `--glass` | `rgb(255 255 255 / .56)` | `rgb(17 25 40 / .6)` | real glass (blurred) |
+| `--text` | `#0E1420` | `#EDF2FA` | text |
+| `--quiet` | `#4F5C6E` | `#A2AFC3` | secondary text |
+| `--accent` | `#1D4A8C` | `#94B8EC` | agent's voice, links, the current thing |
+| `--gold` | `#A87A2A` | `#D8AE66` | customer's voice, kept money, extra credits (a fill, never text) |
+| `--lamp` | `#7A5206` | `#E6BE78` | "waiting" as text |
+| `--action` | `#0F1622` | `#D3DDEC` | primary button, with `--action-hi` as the lit top |
+| `--action-ink` | `#FFFFFF` | `#0E1420` | text on the primary button |
+| `--focus` | `#1D4A8C` | `#94B8EC` | keyboard focus ring |
+| `--reef` | `#14664A` | `#7ED0AB` | success |
+| `--ember-text` | `#2B4F96` | `#A9C3F2` | "needs a person", unsure digits |
+| `--alarm` | `#A8282C` | `#FF9C95` | errors, destructive |
+| `--series-1` | `#2B5FAB` | `#4F86D0` | chart series 1 |
+| `--series-2` | `#B07C22` | `#C08A2E` | chart series 2 |
+| `--series-3` | `#6E9BD6` | `#7FA9E0` | chart series 3 |
 
-Surface tokens with no text meaning: `--edge` and `--edge-strong` (hairlines), `--shine` (the lit top edge of glass), `--shadow`, `--row` (a list row's fill), `--hover`, `--field` (inputs), `--btn` (plain buttons).
+Surface tokens with no text meaning: `--edge` and `--edge-strong` (hairlines), `--shine` (the lit top edge), `--rim` (the inner rim), `--caustic` (the faint pool of light at the foot of a pane), `--shadow` and `--lift` (contact and ambient shadow), `--row`, `--hover`, `--field`, `--btn-top` and `--btn`, `--well` (sunken tracks and tabs), `--cost-1` to `--cost-4` (one hue, dark to light, for the parts of a cost).
 
-Rules: one primary button per view. Status is never colour alone; it always has a word. Charts use `--reef`, `--lamp`, `--ember-text` and `--quiet` in that order, at most four series.
+Rules: one primary button per view. Status is never colour alone; it always has a word. Charts use `--series-1` to `--series-3` in that order, with a legend for two or more series and a table behind every chart. Chart text is `--text` or `--quiet`, never the series colour.
 
-**Contrast, calculated** for the worst sky pixel behind a pane (tide + 35% ember): every text colour above reaches at least **4.5:1** in both themes, and `--action-ink` reaches it on both ends of the button gradient. On the **bare sky** only `--text` passes (5.6:1), so nothing else may be placed outside a pane. P0-08 ships this calculation as a test; a token change that breaks it fails the build.
+**Contrast, calculated** by `test/web/contrast.test.ts` for the worst sky pixel, behind a pane and bare: every text colour above reaches at least **4.5:1** in both themes, and `--action-ink` reaches it on both ends of the button. A token change that breaks it fails the build.
 
 ## 3. Glass that does not cost frames
 
@@ -46,15 +54,15 @@ Rules: one primary button per view. Status is never colour alone; it always has 
 
 | Kind | How | Where | Limit |
 |---|---|---|---|
-| **Real glass** | `backdrop-filter: blur(18px) saturate(140%)` over a translucent fill | side bar, top bar, one open dialog or sheet | **3 on screen at once** |
+| **Real glass** | `backdrop-filter: blur(26px) saturate(175%)` over `--glass` | side bar, top bar, one open dialog or sheet | **3 on screen at once** |
 | **Painted glass** | the translucent `--pane` fill only; the sky behind is already soft, so there is nothing to blur | every card, panel and table container | unlimited |
 
 ```css
-.pane      { background: linear-gradient(180deg, var(--pane-top), var(--pane) 120px); border: 1px solid var(--edge); border-radius: 20px;
-             box-shadow: inset 0 1px 0 var(--shine), 0 1px 2px var(--shadow), 0 24px 48px -28px var(--shadow); }
-.pane-real { background: var(--pane); border: 1px solid var(--edge); backdrop-filter: blur(22px) saturate(160%); }
-@media (prefers-reduced-transparency: reduce) { .pane, .pane-real, .sidebar, .topbar, dialog.dialog { background: var(--deep); backdrop-filter: none; } }
+--glass-shadow: inset 0 1px 0 var(--shine), inset 0 0 0 1px var(--rim), inset 0 -22px 34px -26px var(--caustic), 0 1px 2px var(--shadow), 0 26px 48px -34px var(--lift);
+.pane-real:not(dialog), dialog[open].pane-real { -webkit-backdrop-filter: blur(26px) saturate(175%); backdrop-filter: blur(26px) saturate(175%); }
 ```
+
+The painted recipe is five still layers: a fill lit from the top left, a lit top edge, an inner rim, a faint pool of light at the foot, and a soft ambient shadow. Three traps, all covered by `shell.spec.ts` or `a11y.spec.ts`: write `backdrop-filter` **after** the `-webkit-` line (the build keeps only the last, and Chrome ignores the prefixed one); a closed `<dialog>` must not carry a blur; and `prefers-reduced-transparency` must use the same selectors, or it loses to them.
 
 Shadows are painted once and never animated. On a phone the bottom bar and top bar are 82 to 86% `--deep`, so text scrolling under them never shows through.
 
@@ -65,22 +73,23 @@ Shadows are painted once and never animated. On a phone the bottom bar and top b
 
 ## 4. Type
 
-| Role | Family | Size / line / weight |
-|---|---|---|
-| Page title (`h1`), headline figures (`.figure`) | Instrument Serif | 40 / 44 / 400 (32 / 36 on a phone) |
-| Section title (`h2`) | Instrument Sans | 17 / 24 / 600 |
-| Body | Instrument Sans | 15 / 24 / 400; the sentence under a page title 16 / 26 |
-| Small, labels, table heads | Instrument Sans | 13 / 20 (labels 600) |
-| Figures in tables and charts | Instrument Sans, `font-variant-numeric: tabular-nums` | as body |
+| Role | Size / line / weight |
+|---|---|
+| The day in one sentence (`.lead`) | 42 / 50 / 520 (28 / 35 on a phone) |
+| The one money figure (`.figure-xl`) | 76 / 82 / 480 (44 / 50 on a phone) |
+| Page title (`h1`) | 38 / 44 / 560 (30 / 36 on a phone) |
+| Section title (`h2`) | 17 / 24 / 620 |
+| Body | 15 / 24 / 400; the sentence under a page title 16 / 26 |
+| Small, labels, table heads | 13 / 20 (labels 600) |
 
-**Why (ADR-068):** Anek Latin was never bundled, so the screens were drawn in each device's system font and looked like a demo. Instrument Sans is a quiet, precise grotesk for everything you read and press; Instrument Serif gives page titles one calm, editorial voice. Both are open licence and self-hosted from `@fontsource`; only Latin is downloaded on an English screen (Sans 30 KB + Serif 21 KB = 51 KB, within §10). Indian scripts still use **Anek Telugu, Devanagari and Tamil** through `:lang()`, with their line heights: Telugu at least 1.6 (`:lang(te) { line-height: 1.65 }`).
+**One Latin family, Hanken Grotesk (ADR-069):** sharp at display size with tight tracking, plain at 13 px, and one variable file carries every weight. Self-hosted from `@fontsource-variable`; Latin plus the file that holds ₹ is within the 60 KB of §10. Figures are tabular and lining everywhere. Indian scripts use **Anek Telugu, Devanagari and Tamil** through `:lang()`; Telugu line height is 1.7 and must never go below 1.6.
 
-Sentence case everywhere. No capitals for labels, no monospace. Titles are the only serif text.
+Sentence case everywhere. No capitals for labels, no monospace, no serif.
 
 ## 5. Space, shape, layout
 
 - 4 px grid: 4, 8, 12, 16, 24, 32, 48.
-- Radius says what a thing is: 20 for a page-level pane and a dialog, 14 for a row inside a pane, 12 for a control, full for a status, a person or a live call. Table rows have none.
+- Radius says what a thing is: 20 to 24 for a page-level pane and a dialog, 14 to 16 for a group inside a pane, 12 to 14 for a control, full for a status, a person or a live call. Table rows have none.
 - Side bar 248 px, collapsible to 64; below 900 px it becomes a bottom bar with five items.
 - Content is left-aligned, maximum 1320 px. Text columns never exceed 70 characters.
 
@@ -107,10 +116,12 @@ export type VoiceSegment = { who: 'customer' | 'agent'; start_ms: number; end_ms
 export function VoiceLine(props: { segments: VoiceSegment[]; duration_ms: number; live?: boolean; position_ms?: number; onSeek?(ms: number): void; label: string }): JSX.Element;
 ```
 
-- Customer above in `--lamp`, agent below in `--reef`, silence is the bare thread.
+- Customer above in `--gold`, agent below in `--accent`, silence is the bare thread.
 - Live: drawn at most 10 times a second, stops when off screen (`IntersectionObserver`) or the tab is hidden.
 - Keyboard: it is a slider (`role="slider"`), arrow keys move 5 s; screen readers get `label` plus "customer speaking" or "agent speaking", announced at most every 5 s.
 - With `prefers-reduced-motion`, live lanes update once a second without easing.
+
+The same line opens Home as `DayLine`: the working day as sound, its height the calls made in that hour and its dark core the people reached. It is one still SVG, and the same numbers are said in words for a screen reader. `Wave` on the sign-in page is the two voices meeting; the K of the mark is cut by the same line.
 
 ## 7. Motion
 
@@ -140,7 +151,7 @@ One folder, `web/src/ui/`. Build each when its first screen needs it, with nativ
 | `LangText` | sets `lang` so the right font, line height and screen-reader voice are used |
 | `Money`, `Phone`, `When` | one place for ₹ with Indian digit groups (₹1,25,000), masked numbers, and "today 4:20 pm" |
 | `Credits` | whole number with Indian digit groups and the word "credits" once per group of numbers. Never a ₹ sign next to it |
-| `CreditsBar` | in `Shell`. Two parts in one track: this month in `--reef`, extra in `--lamp`, used part is the bare track. It is a `<meter>` with the words as its label. The low and zero bands are painted panes, not real glass, so the limit of three blurred elements holds. The change of state is said once by a screen reader (`role="status"`); the zero band uses `role="alert"` |
+| `CreditsBar` | in `Shell`. Two parts in one track: this month in `--accent`, extra in `--gold`, used part is the bare track. It is a `<meter>` with the words as its label. The low and zero bands are painted panes, not real glass, so the limit of three blurred elements holds. The change of state is said once by a screen reader (`role="status"`); the zero band uses `role="alert"` |
 | `CostTable` | owner only, lives in `web/src/pages/owner/`, loaded with that route. Rupees with two decimals, dollars small beside them, estimates with "≈" |
 
 ## 9. Words

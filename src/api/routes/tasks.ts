@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { encodeCursor } from '../../billing/credits.ts';
+import { ISO } from './owner-tenants.ts';
 import { TaskKind, TaskPage, TaskPatch, TaskQuery } from '../../contracts/api.ts';
 import { Id, IsoTime, Ok } from '../../contracts/common.ts';
 import { AppError } from '../../lib/errors.ts';
@@ -47,8 +48,9 @@ export function taskRoutes(app: FastifyInstance): void {
       const cursor = q.cursor ? decodeCursor(q.cursor) : null;
       const onlyAssignedTo = c.role === 'telecaller' || q.mine ? c.userId : null;
 
-      const rows = await c.db.query<TaskDbRow>(
+      const rows = await c.db.query<TaskDbRow & { cursor_due: string; cursor_at: string }>(
         `select t.id, t.kind, t.title, t.detail, t.urgent, t.status, t.call_id, t.assigned_to, t.due_at, t.created_at,
+                ${ISO('t.due_at')} as cursor_due, ${ISO('t.created_at')} as cursor_at,
                 l.id as lead_id, l.name as lead_name, l.phone_e164 as lead_phone
          from public.tasks t
          left join public.leads l
@@ -99,7 +101,7 @@ export function taskRoutes(app: FastifyInstance): void {
         })),
         next_cursor:
           more && last
-            ? encodeCursor([last.urgent, last.due_at.toISOString(), last.created_at.toISOString(), last.id])
+            ? encodeCursor([last.urgent, last.cursor_due, last.cursor_at, last.id])
             : null,
       };
     },

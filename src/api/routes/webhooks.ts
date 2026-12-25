@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { encodeCursor } from '../../billing/credits.ts';
+import { ISO } from './owner-tenants.ts';
 import { ActionTestResult, DeliveryPage, ItemList, WebhookCreated, WebhookSave } from '../../contracts/api.ts';
 import { Id, IsoTime, Ok, PageQuery } from '../../contracts/common.ts';
 import { enqueue } from '../../db/queue.ts';
@@ -154,8 +155,9 @@ export function webhookRoutes(app: FastifyInstance, o: { fetchFn?: typeof safeFe
         response_code: number | null;
         response_body: string | null;
         created_at: Date;
+        cursor_at: string;
       }>(
-        `select id, event, status, attempts, response_code, response_body, created_at
+        `select id, event, status, attempts, response_code, response_body, created_at, ${ISO('created_at')} as cursor_at
          from public.webhook_deliveries
          where tenant_id = $1
            and endpoint_id = $2
@@ -179,7 +181,7 @@ export function webhookRoutes(app: FastifyInstance, o: { fetchFn?: typeof safeFe
           response_body: r.response_body,
           created_at: r.created_at.toISOString(),
         })),
-        next_cursor: more && last ? encodeCursor([last.created_at.toISOString(), last.id]) : null,
+        next_cursor: more && last ? encodeCursor([last.cursor_at, last.id]) : null,
       };
     },
   });

@@ -24,6 +24,7 @@ import {
 import { route } from '../route.ts';
 
 const CursorTuple = z.tuple([IsoTime, Id]);
+const MAX_SLOT_RANGE_MS = 62 * 86_400_000;
 
 function decodeCursor(raw: string): [string, string] {
   try {
@@ -164,7 +165,9 @@ export function calendarRoutes(app: FastifyInstance): void {
         [c.params.id, c.tenantId],
       );
       if (!cal) throw new AppError('not_found', 'Not found');
-      const list = await slots(c.db, cal.id, new Date(c.query.from), new Date(c.query.to));
+      const [from, to] = [new Date(c.query.from), new Date(c.query.to)];
+      if (to.getTime() - from.getTime() > MAX_SLOT_RANGE_MS) throw new AppError('validation_failed', 'Ask for at most 62 days at a time');
+      const list = await slots(c.db, cal.id, from, to);
       return {
         items: list.map((s) => ({ starts_at: s.starts_at.toISOString(), free: s.free })),
       };
@@ -352,7 +355,8 @@ export function calendarRoutes(app: FastifyInstance): void {
           }
         }
 
-        if (c.body.starts_at && nextStatus !== 'canceled' && nextStatus !== 'no_show') {
+        const takesSeat = nextStatus === 'confirmed' && (appt.status === 'canceled' || appt.status === 'no_show'); // its seat may have been given to someone else
+        if (takesSeat || (c.body.starts_at && nextStatus !== 'canceled' && nextStatus !== 'no_show')) {
           await tx.query(
             `update public.appointments
              set status = 'canceled', hold_expires_at = null

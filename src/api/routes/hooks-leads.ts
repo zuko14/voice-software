@@ -41,6 +41,8 @@ type CampaignWindowDb = {
 };
 
 function checkTokenLimit(tokenHash: string, nowMs: number, reply: FastifyReply): void {
+  // The count comes before the token is known to be real, so made-up tokens must not fill the memory.
+  if (tokenHits.size > 10_000) for (const [k, v] of tokenHits) if (v.resetAt <= nowMs) tokenHits.delete(k);
   let h = tokenHits.get(tokenHash);
   if (!h || h.resetAt <= nowMs) tokenHits.set(tokenHash, (h = { n: 0, resetAt: nowMs + 60_000 }));
   if (++h.n > HOOK_LIMIT) {

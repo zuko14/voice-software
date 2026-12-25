@@ -153,7 +153,7 @@ services:
     runtime: node
     region: singapore
     plan: 1c-2g
-    numInstances: 1
+    numInstances: 2
     buildCommand: npm ci
     startCommand: npm run start:voice
     healthCheckPath: /healthz
@@ -186,7 +186,7 @@ The file is named `render.production.yaml` so it cannot replace the live demo's 
 > [!WARNING]
 > **Will Plivo India talk to a server in Singapore?** Plivo says both ends of a phone call must stay in India and tells customers whose audio leaves the country to host in India (hang-up code 2070). Its pages do not say whether this covers the WebSocket audio stream (V-21). Until Plivo answers in writing **and** a real test call works, treat the `voice` service as movable: it is a plain Node process with no Render-only feature, so the same code runs in a Mumbai container (AWS Lightsail or ECS `ap-south-1`) by changing `PUBLIC_VOICE_URL`. `web`, `worker` and the database stay. P0-20 makes this test call before the voice engine is built.
 
-**Render facts that shaped this:** no India region, so Singapore; new WebSockets go to a *random* instance with no sticky sessions, so a call's state must be loadable by any instance and control goes through the database; on deploy the old instance gets SIGTERM and at most 300 s before SIGKILL, so the default maximum call is 300 s and longer limits carry a deploy risk; autoscaling needs the Pro workspace.
+**Render facts that shaped this:** no India region, so Singapore; new WebSockets go to a *random* instance with no sticky sessions, so a call's state must be loadable by any instance and control goes through the database. Two voice instances run from the first day: when one dies, its callers go on with the other (05 §2.8); on deploy the old instance gets SIGTERM and at most 300 s before SIGKILL, so the default maximum call is 300 s and longer limits carry a deploy risk; autoscaling needs the Pro workspace.
 
 ## 5. Environment variables
 
@@ -247,7 +247,7 @@ Binding limits, from provider documentation fetched on 12 Dec 2026:
 
 | Stage | Simultaneous calls | voice | worker | Database | Action needed first |
 |---|---|---|---|---|---|
-| Pilot | 10 | 1 × `1c-2g` | 1 × `0.5c-512mb` | Supabase Pro, Micro | none |
+| Pilot | 10 | 2 × `1c-2g` (the second one is for crashes, not for load) | 1 × `0.5c-512mb` | Supabase Pro, Micro | none |
 | Early clients | 50 | 2 × `1c-2g` | 1 × `1c-2g` | Small | Sarvam Growth |
 | Growth | 200 | 6 × `1c-2g` | 2 × `1c-2g` | Medium | Plivo Enterprise: 200+ lines and 4 calls a second in writing; Sarvam Growth |
 | Scale | 1,000 | 26 × `1c-2g` | 4 × `1c-2g` | Large | 17 calls a second and 1,000 lines from Plivo, or several accounts; Sarvam Enterprise |
@@ -269,9 +269,11 @@ Binding limits, from provider documentation fetched on 12 Dec 2026:
 | Plivo callback with a wrong signature | 403 | | counted; more than 5 in 10 min alerts the owner: wrong token or an attack |
 | Our Plivo account has no money | hang-up code 1010 | | account paused, owner alerted at once |
 | Call refused because audio left India | hang-up code 2070 or 4590 | | account paused, owner alerted: see the warning in §4 |
-| Postgres down | write fails | nothing | live calls continue from memory; end-of-call record retried, then written to local disk and logged at `fatal` |
-| Voice process crashes | heartbeat older than 30 s, seen by `calls.reap` | line drops | call marked `failed`; the person is called back in 2 min with `reconnect_opening` (P4-04) |
-| Deploy | SIGTERM | nothing | drain up to 270 s |
+| Postgres down | write fails | nothing | live calls continue from memory; turns and end-of-call records are tried again for half a minute, then kept on disk and in the private `recordings` bucket (`kept-calls/`); every voice process saves them, once a minute, as soon as the database is back |
+| Voice process crashes | the socket closes and Plivo asks `/plivo/:account/resume` | under two seconds of silence, then `reconnect_opening` | another instance goes on with the transcript and the fields so far, at most 3 times a call (05 §2.8). No instance left: heartbeat older than 30 s, `calls.reap` marks the call `failed` and the person is called back in 2 min (P4-04) |
+| Voice instance is full | no room at `start` | nothing | the call stays unclaimed and goes to an instance with room; `lines_busy` only when none has any |
+| A message provider does not answer | timeout, 502, 504, or our process died in the middle | | not sent again and not charged: `messages.send_started_at` is set before the request. A WhatsApp receipt that arrives later corrects the row |
+| Deploy | SIGTERM | nothing | drain up to 270 s; heartbeats and supervisor commands go on until the last call ends, or `calls.reap` would take the draining process for a dead one |
 | Client's own system is slow or down (custom action) | 2500 ms, non-2xx, not JSON | "I can't see that right now, I'll have someone confirm it" | follow-up for a person; `last_error` shown in settings |
 | First LLM slow, not down | its own p90 passed | nothing, or a short "okay" | second model asked, first answer wins (05 §2.3) |
 | Worker was down when an automation was due | `automations.tick` finds it late | | under 6 h late: called in the next window. Later: skipped and listed |
@@ -318,7 +320,7 @@ Structured logs (pino JSON) with `request_id`, `tenant_id`, `call_id`, `turn_seq
 | LLM turns | ~5 turns, ~3.5K input tokens mostly cached, 120 output, +50% for speculation | 0.11 |
 | Judge and summary | Haiku 5.5, per call | 0.05 |
 | Telephony | [Plivo India](https://www.plivo.com/voice/pricing/in/) ₹0.38/min, both directions, 30 s pulse; streaming and machine detection are free | 0.38 |
-| Hosting | ~$89/month (3 services, Supabase Pro, Render Pro) at 50,000 min | 0.16 |
-| **Total** | | **≈ 1.61** |
+| Hosting | ~$114/month (web, worker, two voice instances, Supabase Pro, Render Pro) at 50,000 min | 0.21 |
+| **Total** | | **≈ 1.66** |
 
 Plus the numbers: [₹200 a month each](https://www.plivo.com/virtual-phone-numbers/pricing/in/) (140 and 160 series: ask Plivo, V-26). Plivo bills us in 30 s pulses, and so do we, so a 61 s call costs us 90 s and the client 3 credits. Prices are without GST. Asking a second model on at most 10% of turns adds about ₹0.01; ready answers take some of the TTS row away. From the first real call on, `provider_cost_events` holds the true figures; this table is only for planning.

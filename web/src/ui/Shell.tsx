@@ -7,7 +7,9 @@ import { Ok, type TenantRole } from '@contracts/common.ts';
 import { call } from '../api.ts';
 import { getTenantId, getViewing, setTenantId, signOut, stopViewing, subscribeTenant, subscribeViewing, viewingRaw } from '../auth.ts';
 import { t } from '../i18n/en.ts';
-import { Button } from './controls.tsx';
+import { getTheme, setTheme, type Theme } from '../theme.ts';
+import { Brand } from './Brand.tsx';
+import { Button, SelectField } from './controls.tsx';
 import { Dialog } from './Dialog.tsx';
 import { CreditsBand, CreditsBar, setAsking, useAsking, useCreditsLive, useCreditsSummary } from './CreditsBar.tsx';
 import { formatWhen } from './format.tsx';
@@ -143,12 +145,13 @@ export function Shell({ me, area }: { me: Who; area: 'app' | 'owner' }) {
     <div className="app">
       <a className="skip" href="#content">{t.nav.skip}</a>
       <nav className="sidebar pane-real" aria-label={t.nav.main}>
-        <div className="brand">{t.brand}</div>
+        <Brand />
         {items.map((i) => <Link key={i.to} to={i.to} activeOptions={{ exact: true }}>{i.label}</Link>)}
         {wide && more.length > 0 && <div className="nav-more">{more.map((i) => <Link key={i.to} to={i.to}>{i.label}</Link>)}</div>}
-        {area === 'app' && wide && <div style={{ marginTop: 'auto', padding: '12px' }}><CreditsBar size="side" /></div>}
+        {area === 'app' && wide && <div className="sidebar-credits"><CreditsBar size="side" /></div>}
       </nav>
       <header className="topbar pane-real">
+        {(area === 'owner' || me.memberships.length < 2) && <span className="topbar-title">{area === 'owner' ? t.nav.ownerArea : current?.tenant_name}</span>}
         {area === 'app' && me.memberships.length > 1 && (
           <div className="field">
             <select aria-label={t.nav.client} value={current?.tenant_id} onChange={(e) => { setTenantId(e.target.value); void qc.invalidateQueries(); }}>
@@ -157,7 +160,7 @@ export function Shell({ me, area }: { me: Who; area: 'app' | 'owner' }) {
           </div>
         )}
         {!wide && more.length > 0 && <div className="topbar-links">{more.map((i) => <Link key={i.to} to={i.to} className="btn">{i.label}</Link>)}</div>}
-        <Button onClick={() => setAccount(true)}>{t.account.title}</Button>
+        <Button onClick={() => setAccount(true)}><span className="avatar" aria-hidden="true">{(me.full_name || me.email).slice(0, 1).toUpperCase()}</span>{t.account.title}</Button>
       </header>
       <main id="content" className="main" tabIndex={-1}>
         {viewing && (
@@ -173,6 +176,9 @@ export function Shell({ me, area }: { me: Who; area: 'app' | 'owner' }) {
       {area === 'app' && <RequestCredits open={asking} onClose={() => setAsking(false)} />}
       <Dialog open={account} onClose={() => setAccount(false)} title={t.account.title}>
         <p style={{ margin: 0 }}>{t.account.signedInAs} <strong>{me.full_name || me.email}</strong><br /><span className="quiet small">{me.email}</span></p>
+        <SelectField label={t.account.look} defaultValue={getTheme()} onChange={(e) => setTheme(e.target.value as Theme)}>
+          {(['light', 'dark', 'device'] as const).map((v) => <option key={v} value={v}>{t.account.looks[v]}</option>)}
+        </SelectField>
         <div className="row">
           <Button kind="danger" onClick={() => void signOut()}>{t.account.signOut}</Button>
           <Button onClick={() => setAccount(false)}>{t.account.close}</Button>

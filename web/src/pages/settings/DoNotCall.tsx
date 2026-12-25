@@ -110,7 +110,7 @@ export function DoNotCallSettings() {
       </div>
 
       {canEdit && (
-        <form className="pane stack" style={{ padding: 16 }} onSubmit={submitAdd}>
+        <form className="pane stack" style={{ padding: 'var(--pad)' }} onSubmit={submitAdd}>
           <div className="field">
             <label htmlFor="dnc-phones">{s.settings.dnc.phones}</label>
             <textarea
@@ -134,7 +134,7 @@ export function DoNotCallSettings() {
         </form>
       )}
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <QueryState
           q={q}
           isEmpty={(d) => (d.pages[0]?.items.length ?? 0) === 0}
@@ -168,7 +168,7 @@ export function DoNotCallSettings() {
       </section>
 
       {canEdit && (
-        <form className="pane stack" style={{ padding: 16 }} onSubmit={submitScrub}>
+        <form className="pane stack" style={{ padding: 'var(--pad)' }} onSubmit={submitScrub}>
           <strong>{s.settings.dnc.scrubTitle}</strong>
           <p className="small quiet" style={{ margin: 0 }}>{s.settings.dnc.scrubHelp}</p>
           <div className="field">

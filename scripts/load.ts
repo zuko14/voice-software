@@ -574,7 +574,7 @@ async function runLoadServer(opts: { port: number; capacity: number; dbUrl?: str
       signDownload: async () => 'https://storage.example.test/down',
       put: async () => {},
       get: async () => null,
-      remove: async () => {},
+      remove: async () => {}, list: async () => [],
     },
     realtime: { broadcast() {} },
     auth: {

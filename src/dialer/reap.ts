@@ -67,7 +67,24 @@ export async function reapCalls(deps: Deps): Promise<{ reaped: number; reconcile
         log.warn({ callId: row.id, err: String(err) }, 'reap_hangup_failed');
       });
     }
-    await handleCallEnded(deps, row.id, { saidGoodbye: row.status === 'completed' });
+    await handleCallEnded(deps, row.id, { saidGoodbye: row.status === 'completed' }).catch((err) => {
+      log.warn({ callId: row.id, err: String(err) }, 'reap_call_ended_failed'); // found again below
+    });
+  }
+
+  // A call that ended while the process that ran it could not tell the campaign (crash, database error): its lead would wait for ever.
+  const forgotten = await deps.db.query<{ id: string }>(
+    `select c.id
+     from public.campaign_leads cl
+     join public.calls c on c.id = cl.last_call_id
+     where cl.state in ('dialing', 'in_call')
+       and c.status in ('completed', 'failed', 'busy', 'no_answer', 'canceled')
+       and coalesce(c.ended_at, c.created_at) < $1::timestamptz - interval '2 minutes'
+     limit 200`,
+    [now],
+  );
+  for (const f of forgotten) {
+    await handleCallEnded(deps, f.id).catch((err) => { log.warn({ callId: f.id, err: String(err) }, 'reap_call_ended_failed'); });
   }
 
   // Enqueue reconciliation for any lingering non-terminal call >= 5 minutes old

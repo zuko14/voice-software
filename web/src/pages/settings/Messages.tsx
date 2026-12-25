@@ -205,7 +205,7 @@ export function MessagesSettings() {
       {err && <p role="alert" className="notice" style={{ margin: 0 }}>{err}</p>}
 
       {role === 'admin' && hasWa && (
-        <section className="pane stack" style={{ padding: 16 }}>
+        <section className="pane stack" style={{ padding: 'var(--pad)' }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <strong>{s.settings.messages.whatsappTitle}</strong>
             {waInt && !waEdit && isAdmin && (
@@ -260,7 +260,7 @@ export function MessagesSettings() {
       )}
 
       {role === 'admin' && hasSms && (
-        <section className="pane stack" style={{ padding: 16 }}>
+        <section className="pane stack" style={{ padding: 'var(--pad)' }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <strong>{s.settings.messages.smsTitle}</strong>
             {smsInt && !smsEdit && isAdmin && (
@@ -304,7 +304,7 @@ export function MessagesSettings() {
         </section>
       )}
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <strong>{s.settings.messages.templatesTitle}</strong>
           {isAdmin && (

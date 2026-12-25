@@ -1010,7 +1010,7 @@ test('owner keyboard navigation works with g-then-letter and / search', async ({
   await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
 });
 
-test('both themes (night and day), reduced motion, and reduced transparency behave properly across pages', async ({ page }) => {
+test('both themes (light and dark), reduced motion, and reduced transparency behave properly across pages', async ({ page }) => {
   await installWorld(page, 'client');
   const cdp = await page.context().newCDPSession(page);
 
@@ -1024,11 +1024,12 @@ test('both themes (night and day), reduced motion, and reduced transparency beha
       ],
     });
     await page.goto('/login');
+    if (scheme === 'dark') { await page.evaluate(() => localStorage.setItem('theme', 'device')); await page.reload(); } // light is the default; dark is chosen, or follows the device
     await signIn(page);
     await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 
-    const expectedTheme = scheme === 'dark' ? 'night' : 'day';
-    const expectedBg = scheme === 'dark' ? 'rgb(10, 6, 7)' : 'rgb(247, 240, 234)'; // --deep in tokens.css (ADR-068 palette)
+    const expectedTheme = scheme;
+    const expectedBg = scheme === 'dark' ? 'rgb(9, 14, 23)' : 'rgb(241, 244, 249)'; // --deep in tokens.css (ADR-069 palette)
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(expectedTheme);
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(expectedBg);
 

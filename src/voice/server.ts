@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import { loadBrain, makeBrain, type Brain } from '../knowledge/brain.ts';
 import { sha256Hex } from '../lib/crypto.ts';
 import type { Deps } from '../lib/deps.ts';
 import type { Env } from '../lib/env.ts';
+import { TRUSTED_PROXIES } from '../lib/http.ts';
 import { log, maskPhone } from '../lib/log.ts';
 import { Breaker } from '../llm/breaker.ts';
 import { createTask } from '../omni/tasks.ts';
@@ -23,6 +24,7 @@ import { HANGUP_XML, streamXml } from '../telephony/plivo-xml.ts';
 import { signStream, verifyStream } from '../telephony/stream-token.ts';
 import { chunkPcm, pcmMs } from './audio.ts';
 import { resolveInbound } from './inbound.ts';
+import { replayKept, saveOrKeep } from './keep.ts';
 import { LiveFeed } from './live.ts';
 import { Monitor } from './monitor.ts';
 import { Recorder } from './recorder.ts';
@@ -41,6 +43,9 @@ const DEFAULT_HANGUP_GRACE_MS = 3000;
 const DEFAULT_DRAIN_TIMEOUT_MS = 270_000;
 const WS_MAX_PAYLOAD = 2 * 1024 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const RESUME_WAIT_MS = 700; // a live owner notes the end of its call within this time; a dead one cannot
+const MAX_RESUMES = 3;
 
 type CallRow = {
   id: string;
@@ -62,6 +67,7 @@ type CallRow = {
   fields?: Record<string, unknown> | null;
   language?: string | null;
   metrics?: Record<string, unknown> | null;
+  elsewhere?: boolean;
 };
 
 const MAX_WEB_CALLS_PER_TENANT = 2;
@@ -81,6 +87,7 @@ export type VoiceServerOpts = {
   onInbound?: (o: { accountId: string; callback: PlivoCallback }) => Promise<string>;
   speed?: Partial<SpeedFlags>;
   recordingDir?: string;
+  resumeWaitMs?: number;
 };
 
 function parseForm(raw: string): Record<string, string | string[]> {
@@ -97,6 +104,22 @@ function headerStr(h: string | string[] | undefined): string | undefined {
   return Array.isArray(h) ? h[0] : h;
 }
 
+/** The agent behind the busy line when there is no agent: an unknown number, or a database that does not answer. */
+const BUSY_SPEC = AgentSpec.parse({
+  spec_version: 1,
+  persona: { name: 'Assistant', role: 'Assistant', style: 'Polite' },
+  business: { name: 'Support', summary: 'Support' },
+  languages: ['en-IN'],
+  voices: { 'en-IN': { stt: { provider: 'sarvam', model: 'saaras:v4' }, tts: { provider: 'sarvam', model: 'bulbul:v4-flash', voice: 'simran_en_customer', pace: 1 } } },
+  fields: [],
+  missions: [{ id: 'busy', label: 'Busy', direction: 'inbound', purpose: 'service', objective: 'Busy', flow: [{ id: 'b1', goal: 'Busy' }], outcomes: ['callback'], default_inbound: true }],
+  lines: {},
+  outcomes: [{ key: 'callback', label: 'Callback', win: false }],
+  transfer: { enabled: false, to: null, when: [] },
+  policies: {},
+});
+
+/** V-22: which of the four possible texts does Plivo sign in the handshake? Logged until a real one has been seen; the stream token decides. */
 function logWsSignatureHint(reqUrl: string, headers: Record<string, string | string[] | undefined>, env: Env, token: string): void {
   const sig = headerStr(headers['x-plivo-signature-v3']);
   const nonce = headerStr(headers['x-plivo-signature-v3-nonce']);
@@ -104,24 +127,24 @@ function logWsSignatureHint(reqUrl: string, headers: Record<string, string | str
   const httpsUrl = new URL(reqUrl, env.PUBLIC_VOICE_URL).href;
   const wssUrl = httpsUrl.replace(/^http/, 'ws');
   for (const candidate of [httpsUrl, wssUrl]) {
-    if (plivoSignature({ token, method: 'GET', url: candidate, nonce }) === sig) {
-      log.info({ scheme: candidate.startsWith('wss') ? 'wss' : 'https' }, 'plivo_ws_sig_matched');
-      return;
-    }
+    const scheme = candidate.startsWith('wss') ? 'wss' : 'https';
+    const signed = [plivoSignature({ token, method: 'GET', url: candidate, nonce }), createHmac('sha256', token).update(candidate + nonce).digest('base64')];
+    const at = signed.findIndex((s) => sig.split(',').some((x) => x.trim() === s));
+    if (at >= 0) return log.info({ scheme, dot: at === 0 }, 'plivo_ws_sig_matched');
   }
+  log.warn('plivo_ws_sig_no_match');
 }
 
-/** Boot self-check from prototype: verifies PUBLIC_VOICE_URL reaches this exact process. */
-export async function checkPublicReachable(env: Env, bootId: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
+/** Boot self-check: does PUBLIC_VOICE_URL reach this process? With several instances behind one address a request lands on any of them, so it asks a few times. */
+export async function checkPublicReachable(env: Env, bootId: string, fetchFn: typeof fetch = fetch, tries = 8): Promise<boolean> {
   try {
     const url = new URL('/healthz', env.PUBLIC_VOICE_URL).href;
-    const res = await fetchFn(url, { signal: AbortSignal.timeout(5000) });
-    if (!res.ok) return false;
-    const j = (await res.json()) as { boot_id?: string };
-    return j.boot_id === bootId;
-  } catch {
-    return false;
-  }
+    for (let i = 0; i < tries; i++) {
+      const res = await fetchFn(url, { signal: AbortSignal.timeout(5000) });
+      if (res.ok && ((await res.json()) as { boot_id?: string }).boot_id === bootId) return true;
+    }
+  } catch { /* not reachable */ }
+  return false;
 }
 
 export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
@@ -129,7 +152,8 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
   const workerId = o.workerId ?? `${hostname()}-${process.pid}-${bootId.slice(0, 6)}`;
   const registry = o.registry ?? new CallRegistry(deps.env.VOICE_MAX_CALLS);
   const hangupGraceMs = o.hangupGraceMs ?? DEFAULT_HANGUP_GRACE_MS;
-  const openSttFn = o.openStt ?? openRoutedStt;
+  const sttBreakers: Record<string, Breaker> = {}; // one per provider for the whole process: a provider that is down is skipped by every call
+  const openSttFn: typeof openRoutedStt = (x) => (o.openStt ?? openRoutedStt)({ ...x, breakers: sttBreakers });
   const toolsFn: ToolRunner = o.tools ?? runTool;
   const logger = o.logger ?? log;
   const recordingDir = o.recordingDir ?? join(tmpdir(), 'ira-recordings');
@@ -153,13 +177,9 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
   const hangupTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const hangupSeen = new Set<string>();
   const MAX_HANGUP_SEEN = 10_000;
-  const usedWebTokens = new Set<string>();
-  const MAX_USED_WEB_TOKENS = 10_000;
   let inFlightStarts = 0;
-  // shortcut: tracked per voice instance in memory; share via Postgres/Redis when voice scales beyond one instance.
-  const webCallsByTenant = new Map<string, Set<string>>();
 
-  const app: FastifyInstance = Fastify({ logger: false, trustProxy: true, genReqId: () => randomUUID() });
+  const app: FastifyInstance = Fastify({ logger: false, trustProxy: TRUSTED_PROXIES, genReqId: () => randomUUID() });
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
     try {
       done(null, parseForm(typeof body === 'string' ? body : body.toString('utf8')));
@@ -244,6 +264,21 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
     }
   }
 
+  /** The XML that connects a call to a new socket on whichever instance answers. */
+  function streamTo(account: string, subject: string, callId: string | null): string {
+    const url = (path: string) => {
+      const u = new URL(`/plivo/${account}/${path}`, deps.env.PUBLIC_VOICE_URL);
+      if (callId) u.searchParams.set('c', callId);
+      return u.href;
+    };
+    const wssBase = deps.env.PUBLIC_VOICE_URL.replace(/^http/, 'ws').replace(/\/$/, '');
+    return streamXml({
+      wss: `${wssBase}/media/${signStream(deps.env.STREAM_SIGNING_KEY, subject, deps.now())}`,
+      statusUrl: url('stream-status'),
+      resumeUrl: callId && subject === callId ? url('resume') : undefined, // a busy message is not worth picking up again
+    });
+  }
+
   function sendXml(reply: FastifyReply, xml: string) {
     return reply.code(200).header('content-type', 'application/xml; charset=utf-8').send(xml);
   }
@@ -284,12 +319,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
         );
         if (cRow) warmBrainAsync(cRow.tenant_id, cRow.agent_version_id, cRow.mission);
       }
-      const token = signStream(deps.env.STREAM_SIGNING_KEY, subject, deps.now());
-      const wssBase = deps.env.PUBLIC_VOICE_URL.replace(/^http/, 'ws').replace(/\/$/, '');
-      const wss = `${wssBase}/media/${token}`;
-      const statusUrlObj = new URL(`/plivo/${account}/stream-status`, deps.env.PUBLIC_VOICE_URL);
-      if (resolved.callId) statusUrlObj.searchParams.set('c', resolved.callId);
-      return sendXml(reply, streamXml({ wss, statusUrl: statusUrlObj.href }));
+      return sendXml(reply, streamTo(account, subject!, resolved.callId ?? null));
     }
 
     const [call] = await deps.db.query<CallRow>(
@@ -313,12 +343,45 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
 
     warmBrainAsync(call.tenant_id, call.agent_version_id, call.mission);
 
-    const token = signStream(deps.env.STREAM_SIGNING_KEY, call.id, deps.now());
-    const wssBase = deps.env.PUBLIC_VOICE_URL.replace(/^http/, 'ws').replace(/\/$/, '');
-    const wss = `${wssBase}/media/${token}`;
-    const statusUrlObj = new URL(`/plivo/${account}/stream-status`, deps.env.PUBLIC_VOICE_URL);
-    statusUrlObj.searchParams.set('c', call.id);
-    return sendXml(reply, streamXml({ wss, statusUrl: statusUrlObj.href }));
+    return sendXml(reply, streamTo(account, call.id, call.id));
+  });
+
+  // The socket of a call closed and the caller is still on the line. Either we ended the call (hang up), or the process that ran it is gone, or it was full: go on elsewhere.
+  app.post('/plivo/:account/resume', async (req, reply) => {
+    const { account } = req.params as { account: string };
+    const rawParams = await verifySignedPlivo(req, reply, account);
+    if (!rawParams) return;
+    PlivoCallback.parse(rawParams);
+    const q = req.query as { c?: string };
+    const callId = typeof q.c === 'string' && UUID_RE.test(q.c) ? q.c : null;
+    if (!callId) return sendXml(reply, HANGUP_XML);
+
+    const read = async () => (await deps.db.query<{ status: string; stream_id: string | null; done: boolean }>(
+      `select status, stream_id, coalesce(metrics, '{}'::jsonb) ? 'stream_done' as done from public.calls where id = $1 and telephony_account_id = $2`,
+      [callId, account],
+    ))[0];
+    let call = await read();
+    if (call?.status === 'in_progress' && call.stream_id && !call.done) {
+      await new Promise((res) => setTimeout(res, o.resumeWaitMs ?? RESUME_WAIT_MS));
+      call = await read();
+    }
+    if (!call || call.status !== 'in_progress' || call.done) return sendXml(reply, HANGUP_XML);
+
+    // Taking the stream away and noting its end (`stream_done`) are two updates of one row: only one of them can win.
+    const [taken] = await deps.db.query<{ tenant_id: string; agent_version_id: string; mission: string; crashed: boolean }>(
+      `update public.calls
+       set stream_id = null, worker_id = null,
+           metrics = coalesce(metrics, '{}'::jsonb) || jsonb_build_object('resumes', coalesce((metrics->>'resumes')::int, 0) + 1)
+             || case when stream_id is not null then '{"crash_resume": true}'::jsonb else '{}'::jsonb end
+       where id = $1 and status = 'in_progress' and stream_id is not distinct from $2
+         and not coalesce(metrics, '{}'::jsonb) ? 'stream_done' and coalesce((metrics->>'resumes')::int, 0) < $3
+       returning tenant_id, agent_version_id, mission, coalesce(metrics, '{}'::jsonb) ? 'crash_resume' as crashed`,
+      [callId, call.stream_id, MAX_RESUMES],
+    );
+    if (!taken) return sendXml(reply, HANGUP_XML);
+    logger.warn({ callId, crashed: taken.crashed }, 'call_picked_up_again');
+    warmBrainAsync(taken.tenant_id, taken.agent_version_id, taken.mission);
+    return sendXml(reply, streamTo(account, callId, callId));
   });
 
   app.post('/plivo/:account/ring', async (req, reply) => {
@@ -354,11 +417,13 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
 
     const cb = PlivoHangup.parse(rawParams);
     const [call] = await deps.db.query<CallRow>(
-      `select id, tenant_id, lead_id, phone_number_id, telephony_account_id, status, answered_at
+      `select id, tenant_id, lead_id, phone_number_id, telephony_account_id, status, answered_at,
+              worker_id is distinct from $4 and stream_id is not null and exists (
+                select 1 from public.worker_heartbeats wh where wh.worker_id = calls.worker_id and wh.seen_at >= $5::timestamptz - interval '30 seconds') as elsewhere
        from public.calls
        where telephony_account_id = $1 and (provider_call_uuid = $2 or ($3::text is not null and provider_request_id = $3))
        limit 1`,
-      [account, cb.CallUUID, cb.RequestUUID ?? null],
+      [account, cb.CallUUID, cb.RequestUUID ?? null, workerId, deps.now()],
     );
     if (!call) return { ok: true };
 
@@ -410,7 +475,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
     const session = registry.get(call.id);
     if (session) {
       void session.end('provider');
-    } else if (!TERMINAL_STATUSES.has(call.status)) {
+    } else if (!TERMINAL_STATUSES.has(call.status) && !call.elsewhere) { // the instance that runs the call knows its outcome and ends it when its socket closes
       if (terminalStatus) new LiveFeed(deps.realtime, call.tenant_id, call.id).state(terminalStatus, null);
       await handleCallEnded(deps, call.id).catch((err) => {
         logger.warn({ callId: call.id, err: String(err) }, 'hangup_lead_advance_failed');
@@ -459,7 +524,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
     return { ok: true };
   });
 
-  registerTransferRoutes(app, deps, { verifySignedPlivo, sendXml, logger });
+  registerTransferRoutes(app, deps, { verifySignedPlivo, sendXml, streamTo, logger });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
 
@@ -484,11 +549,24 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
       socket.destroy();
       return;
     }
-    logWsSignatureHint(req.url ?? path, req.headers, deps.env, deps.env.STREAM_SIGNING_KEY);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      handleMediaSocket(ws, verified.subject, token);
+      handleMediaSocket(ws, verified.subject, token, (authToken) => logWsSignatureHint(req.url ?? path, req.headers, deps.env, authToken));
     });
   });
+
+  /** Our own word that this stream ended on purpose. False = another instance took the call over, so its end is not ours to write. */
+  async function noteStreamDone(callId: string, streamId: string): Promise<boolean> {
+    try {
+      const rows = await deps.db.query(
+        `update public.calls set metrics = coalesce(metrics, '{}'::jsonb) || '{"stream_done": true}'::jsonb where id = $1 and stream_id = $2 returning id`,
+        [callId, streamId],
+      );
+      return rows.length > 0;
+    } catch (err) {
+      logger.warn({ callId, err: String(err) }, 'stream_done_failed');
+      return true; // the end is saved again and again until the database answers
+    }
+  }
 
   function sendWs(ws: WebSocket, m: PlivoOut): void {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
@@ -521,6 +599,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
     speaker: Speaker,
     streamId: string,
     waitPlayed: (name: string, timeoutMs: number) => Promise<void>,
+    why: 'capacity' | 'error' = 'capacity',
   ): Promise<void> {
     let audioMs = 0;
     try {
@@ -531,60 +610,41 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
             tenantId: call.tenant_id,
             kind: 'callback',
             title: `Call back ${call.customer_phone === 'anonymous' ? 'inbound caller' : call.customer_phone}`.slice(0, 200),
-            detail: 'Inbound call missed (capacity)',
+            detail: why === 'capacity' ? 'Inbound call missed (capacity)' : 'Inbound call missed (our system had a problem)',
             leadId: call.lead_id,
             callId: call.id,
             dueAt: deps.now(),
           }).catch(() => {});
         }
+      }
+      // Without the call's own agent (nobody was found, or the database is the problem) the general English line still plays.
+      const own = call && await (async () => {
         const [ver] = await deps.db.query<{ spec: unknown }>(
           `select spec from public.agent_versions where tenant_id = $1 and id = $2`,
           [call.tenant_id, call.agent_version_id],
         );
-        if (ver) {
-          const spec = AgentSpec.parse(ver.spec);
-          const lite = makeBrain({ versionId: call.agent_version_id, revision: 0, tenantId: call.tenant_id, agentId: call.agent_id, spec, actions: [] }, []);
-          const lang = await pickCallerLang(spec, call.tenant_id, call.lead_id);
-          const chunks: Buffer[] = [];
-          const iter = spec.lines.lines_busy?.text[lang]
-            ? speaker.line(lite, 'lines_busy', lang)
-            : speaker.text(spec, FALLBACK_BUSY_TEXT, lang, AbortSignal.timeout(BUSY_CLOSE_CAP_MS));
-          for await (const b of iter) chunks.push(b);
-          const pcm = Buffer.concat(chunks);
-          audioMs = pcmMs(pcm.length);
-          for (const c of chunkPcm(pcm)) {
-            sendWs(ws, { event: 'playAudio', media: { contentType: 'audio/x-l16', sampleRate: 8000, payload: c.toString('base64') } });
-          }
-          sendWs(ws, { event: 'checkpoint', streamId, name: 'busy-1' });
-        }
-      } else {
-        const minSpec = AgentSpec.parse({
-          spec_version: 1,
-          persona: { name: 'Assistant', role: 'Assistant', style: 'Polite' },
-          business: { name: 'Support', summary: 'Support' },
-          languages: ['en-IN'],
-          voices: { 'en-IN': { stt: { provider: 'sarvam', model: 'saaras:v4' }, tts: { provider: 'sarvam', model: 'bulbul:v4-flash', voice: 'simran_en_customer', pace: 1 } } },
-          fields: [],
-          missions: [{ id: 'busy', label: 'Busy', direction: 'inbound', purpose: 'service', objective: 'Busy', flow: [{ id: 'b1', goal: 'Busy' }], outcomes: ['callback'], default_inbound: true }],
-          lines: {},
-          outcomes: [{ key: 'callback', label: 'Callback', win: false }],
-          transfer: { enabled: false, to: null, when: [] },
-        });
-        const chunks: Buffer[] = [];
-        for await (const b of speaker.text(minSpec, FALLBACK_BUSY_TEXT, 'en-IN', AbortSignal.timeout(BUSY_CLOSE_CAP_MS))) chunks.push(b);
-        const pcm = Buffer.concat(chunks);
-        audioMs = pcmMs(pcm.length);
-        for (const c of chunkPcm(pcm)) {
-          sendWs(ws, { event: 'playAudio', media: { contentType: 'audio/x-l16', sampleRate: 8000, payload: c.toString('base64') } });
-        }
-        sendWs(ws, { event: 'checkpoint', streamId, name: 'busy-1' });
+        if (!ver) return null;
+        const spec = AgentSpec.parse(ver.spec);
+        const lang = await pickCallerLang(spec, call.tenant_id, call.lead_id).catch(() => spec.languages[0]!);
+        if (!spec.lines.lines_busy?.text[lang]) return speaker.text(spec, FALLBACK_BUSY_TEXT, lang, AbortSignal.timeout(BUSY_CLOSE_CAP_MS));
+        const lite = makeBrain({ versionId: call.agent_version_id, revision: 0, tenantId: call.tenant_id, agentId: call.agent_id, spec, actions: [] }, []);
+        return speaker.line(lite, 'lines_busy', lang);
+      })().catch((err) => { logger.warn({ callId: call.id, err: String(err) }, 'busy_spec_failed'); return null; });
+      const chunks: Buffer[] = [];
+      for await (const b of own ?? speaker.text(BUSY_SPEC, FALLBACK_BUSY_TEXT, 'en-IN', AbortSignal.timeout(BUSY_CLOSE_CAP_MS))) chunks.push(b);
+      const pcm = Buffer.concat(chunks);
+      audioMs = pcmMs(pcm.length);
+      for (const c of chunkPcm(pcm)) {
+        sendWs(ws, { event: 'playAudio', media: { contentType: 'audio/x-l16', sampleRate: 8000, payload: c.toString('base64') } });
       }
+      sendWs(ws, { event: 'checkpoint', streamId, name: 'busy-1' });
       await waitPlayed('busy-1', Math.min(BUSY_CLOSE_CAP_MS, Math.max(250, audioMs + 800)));
     } catch (err) {
       logger.warn({ callId: call?.id ?? null, err: String(err) }, 'lines_busy_failed');
     } finally {
       speaker.done();
       await new Promise((r) => setTimeout(r, 40));
+      if (call) await noteStreamDone(call.id, streamId); // before the socket closes, or /resume would call it a crash
       if (ws.readyState <= WebSocket.OPEN) ws.close();
       if (call) {
         await deps.db.query(
@@ -592,21 +652,23 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
            set status = 'completed',
                outcome = coalesce(outcome, 'callback'),
                ended_at = coalesce(ended_at, now()),
-               metrics = jsonb_set(coalesce(metrics, '{}'::jsonb), '{busy_reason}', coalesce(metrics->'busy_reason', '"capacity"'::jsonb))
+               metrics = jsonb_set(coalesce(metrics, '{}'::jsonb), '{busy_reason}', coalesce(metrics->'busy_reason', to_jsonb($2::text)))
            where id = $1 and status not in ('completed','failed','busy','no_answer','canceled')`,
-          [call.id],
-        ).catch(() => {});
+          [call.id, why],
+        ).catch((err) => logger.warn({ callId: call.id, err: String(err) }, 'busy_close_db_failed'));
+        await handleCallEnded(deps, call.id, { customerTurns: 0, saidGoodbye: true }) // a campaign lead goes back to its campaign
+          .catch((err) => logger.warn({ callId: call.id, err: String(err) }, 'call_finish_lead_failed'));
       }
     }
   }
 
-  function handleMediaSocket(ws: WebSocket, subject: string, rawToken: string): void {
+  function handleMediaSocket(ws: WebSocket, subject: string, rawToken: string, checkSignature: (authToken: string) => void): void {
     let session: CallSession | null = null;
     let started = false;
     let closed = false;
     let callRow: CallRow | null = null;
     let transferHandedOff = false;
-    let webSlot: { tenantId: string; sessionId: string } | null = null;
+    let webSlot: { tokenHash: string; sessionId: string } | null = null;
     const bufferedEvents: Array<z.infer<typeof PlivoIn>> = [];
     const playedWaiters = new Map<string, () => void>();
 
@@ -627,9 +689,8 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
 
     const releaseWebSlot = () => {
       if (!webSlot) return;
-      const set = webCallsByTenant.get(webSlot.tenantId);
-      set?.delete(webSlot.sessionId);
-      if (set && set.size === 0) webCallsByTenant.delete(webSlot.tenantId);
+      void deps.db.query(`update public.web_call_tickets set ended_at = $2 where token_hash = $1`, [webSlot.tokenHash, deps.now()])
+        .catch((err) => logger.warn({ err: String(err) }, 'web_ticket_release_failed')); // it frees itself when the longest call is over
       registry.remove(webSlot.sessionId);
       webSlot = null;
     };
@@ -673,9 +734,14 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
           started = true;
           inFlightStarts++;
           const startPromise = subject.startsWith('w.') ? onWebCallStart(msg) : onStart(msg);
-          void startPromise.finally(() => {
-            inFlightStarts = Math.max(0, inFlightStarts - 1);
-          });
+          void startPromise
+            .catch((err) => { // a browser test call that failed before it was set up
+              logger.warn({ subject, err: String(err) }, 'media_start_failed');
+              closeSocket();
+            })
+            .finally(() => {
+              inFlightStarts = Math.max(0, inFlightStarts - 1);
+            });
         }
         return;
       }
@@ -714,17 +780,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
     }
 
     async function onWebCallStart(msg: Extract<z.infer<typeof PlivoIn>, { event: 'start' }>): Promise<void> {
-      const tokHash = sha256Hex(rawToken);
-      if (usedWebTokens.has(tokHash)) {
-        if (ws.readyState <= WebSocket.OPEN) ws.close(1008, 'token_reused');
-        return;
-      }
-      usedWebTokens.add(tokHash);
-      while (usedWebTokens.size > MAX_USED_WEB_TOKENS) {
-        const oldest = usedWebTokens.keys().next().value;
-        if (oldest === undefined) break;
-        usedWebTokens.delete(oldest);
-      }
+      const tokenHash = sha256Hex(rawToken);
       const parts = subject.split('.');
       const versionId = parts[1];
       const missionId = parts[2];
@@ -746,19 +802,32 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
         if (ws.readyState <= WebSocket.OPEN) ws.close(1008, 'busy');
         return;
       }
-      let set = webCallsByTenant.get(ver.tenant_id);
-      if (set && set.size >= MAX_WEB_CALLS_PER_TENANT) {
+      // One row per ticket, shared by all instances: a ticket works once, and a client has at most two test calls at a time.
+      const now = deps.now();
+      const ticket = await deps.db.tx(async (tx): Promise<'ok' | 'reused' | 'too_many'> => {
+        await tx.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [`web_call:${ver.tenant_id}`]);
+        await tx.query(`delete from public.web_call_tickets where created_at < $1::timestamptz - interval '1 day'`, [now]);
+        const [used] = await tx.query(`select 1 from public.web_call_tickets where token_hash = $1`, [tokenHash]);
+        if (used) return 'reused';
+        const [open] = await tx.query<{ n: number }>(
+          `select count(*)::int as n from public.web_call_tickets where tenant_id = $1 and ended_at is null and created_at > $2::timestamptz - make_interval(secs => $3)`,
+          [ver.tenant_id, now, MAX_WEB_CALL_SECONDS + 60],
+        );
+        if (open!.n >= MAX_WEB_CALLS_PER_TENANT) return 'too_many';
+        await tx.query(`insert into public.web_call_tickets (token_hash, tenant_id, created_at) values ($1, $2, $3)`, [tokenHash, ver.tenant_id, now]);
+        return 'ok';
+      });
+      if (ticket === 'reused') {
+        if (ws.readyState <= WebSocket.OPEN) ws.close(1008, 'token_reused');
+        return;
+      }
+      if (ticket === 'too_many') {
         sendJsonWs(ws, { event: 'error', code: 'rate_limited', message: 'At most 2 browser test calls can run at once.' });
         if (ws.readyState <= WebSocket.OPEN) ws.close(1008, 'too_many_web_calls');
         return;
       }
       const sessionId = `web-${randomUUID()}`;
-      if (!set) {
-        set = new Set();
-        webCallsByTenant.set(ver.tenant_id, set);
-      }
-      set.add(sessionId);
-      webSlot = { tenantId: ver.tenant_id, sessionId };
+      webSlot = { tokenHash, sessionId };
 
       try {
         const brain = await loadBrain(deps.db, ver.tenant_id, ver.id);
@@ -865,6 +934,19 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
       }
 
       const targetCallId = busySubject ? subject.slice(2) : subject;
+      if (!busySubject && (registry.full || registry.draining)) {
+        // New sockets land on any instance. This one has no room: leave the call unclaimed and close, so /resume offers it to one that has.
+        const [room] = await deps.db.query(
+          `select 1 from public.worker_heartbeats wh, public.calls c
+           where wh.service = 'voice' and wh.worker_id <> $1 and not wh.draining and wh.active_calls < wh.capacity and wh.seen_at >= $2::timestamptz - interval '30 seconds'
+             and c.id = $3 and c.status = 'in_progress' and coalesce((c.metrics->>'resumes')::int, 0) < $4 limit 1`,
+          [workerId, deps.now(), targetCallId, MAX_RESUMES],
+        );
+        if (room) {
+          if (ws.readyState <= WebSocket.OPEN) ws.close(1000, 'no_room_here');
+          return;
+        }
+      }
       const [claimed] = await deps.db.query<CallRow>(
         `update public.calls
          set stream_id = $1,
@@ -881,6 +963,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
         return;
       }
       callRow = claimed;
+      void plivoLogin(deps, claimed.telephony_account_id).then((l) => checkSignature(l.authToken)).catch(() => {}); // for the log only; nothing waits for it
 
       let openingOverride: string | null = null;
       const transferResume = !busySubject && Boolean(claimed.metrics?.transfer_resume);
@@ -891,15 +974,19 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
           [claimed.id],
         ).catch(() => {});
       }
+      const crashResume = !busySubject && Boolean(claimed.metrics?.crash_resume);
+      const resumed = transferResume || crashResume;
       const leadContext: Record<string, string> = {};
+      let campaignBrief = '';
       if (claimed.campaign_lead_id && !busySubject) {
-        const [clRow] = await deps.db.query<{ context: Record<string, unknown> | null }>(
+        const [clRow] = await deps.db.query<{ context: Record<string, unknown> | null; brief: string | null }>(
           `update public.campaign_leads
            set state = case when state = 'dialing' then 'in_call' else state end
            where id = $1 and tenant_id = $2
-           returning context`,
+           returning context, (select c.brief from public.campaigns c where c.id = campaign_id) as brief`,
           [claimed.campaign_lead_id, claimed.tenant_id],
         );
+        campaignBrief = clRow?.brief ?? '';
         if (clRow?.context) {
           for (const [k, v] of Object.entries(clRow.context)) {
             if (typeof v === 'string' && v.trim()) leadContext[k] = v;
@@ -909,6 +996,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
           }
         }
       }
+      if (crashResume && !transferResume) openingOverride = 'reconnect_opening';
 
       const speaker = new Speaker({
         env: deps.env,
@@ -1020,9 +1108,13 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
       let initialHistory: Array<{ role: 'user' | 'assistant'; content: string }> | undefined;
       let initialCustomerTurns: number | undefined;
 
-      if (transferResume) {
-        context.context = 'The transfer did not connect because nobody answered. You just played team_callback; apologise briefly and book a callback with a preferred time.';
-        initialOutcome = 'callback';
+      if (resumed) {
+        if (transferResume) {
+          context.context = 'The transfer did not connect because nobody answered. You just played team_callback; apologise briefly and book a callback with a preferred time.';
+          initialOutcome = 'callback';
+        } else {
+          context.context = 'The line dropped for a moment in the middle of this call and you just apologised. Go on exactly where you were. Do not start over, do not introduce yourself again and do not ask again for what they already told you.';
+        }
         if (claimed.fields && typeof claimed.fields === 'object') {
           initialFields = {};
           for (const [k, v] of Object.entries(claimed.fields)) {
@@ -1049,10 +1141,8 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
         }
         if (openingSentEarly) {
           const langUsed = earlyOpeningLang ?? initialLanguage ?? brain.spec.languages[0]!;
-          const cbText = brain.spec.lines.team_callback?.text[langUsed]
-            ?? brain.spec.lines.team_callback?.text[brain.spec.languages[0]!]
-            ?? Object.values(brain.spec.lines.team_callback?.text ?? {})[0]
-            ?? '';
+          const said = brain.spec.lines[transferResume ? 'team_callback' : 'reconnect_opening']?.text;
+          const cbText = said?.[langUsed] ?? said?.[brain.spec.languages[0]!] ?? Object.values(said ?? {})[0] ?? '';
           initialSeq += 1;
           await deps.db.query(
             `insert into public.call_turns (tenant_id, call_id, seq, role, text, language, started_ms)
@@ -1091,7 +1181,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
       }
 
       const remainingMaxSec = (() => {
-        if (!transferResume || claimed.max_seconds === null || !claimed.answered_at) {
+        if (!resumed || claimed.max_seconds === null || !claimed.answered_at) {
           return claimed.max_seconds ?? brain.spec.policies.max_call_sec;
         }
         const elapsed = Math.max(0, Math.round((deps.now().getTime() - new Date(claimed.answered_at).getTime()) / 1000));
@@ -1107,7 +1197,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
         direction: claimed.direction,
         lead: leadRow ? { id: leadRow.id, name: leadRow.name, attributes: leadRow.attributes } : null,
         mission: missionObj.id,
-        brief: '',
+        brief: campaignBrief,
         context,
         previous,
         openingLine: openingOverride ?? missionObj.opening,
@@ -1118,37 +1208,17 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
         initialOutcome,
         initialHistory,
         initialCustomerTurns,
-        skipAmd: transferResume || undefined,
+        skipAmd: resumed || undefined,
       };
 
       const live = new LiveFeed(deps.realtime, claimed.tenant_id, claimed.id);
       live.state('in_progress', null);
-      const pendingTurnWrites = new Set<Promise<void>>();
+      const pendingTurnWrites = new Set<Promise<unknown>>();
 
       const sink: CallSink = {
         turn(t: z.infer<typeof TurnRow>) {
           live.turn({ seq: t.seq, role: t.role, text: t.text, node_id: t.node_id });
-          const p = deps.db.query(
-            `insert into public.call_turns (tenant_id, call_id, seq, role, text, language, node_id, interrupted, guardrail_hits, chunk_ids, latency, started_ms)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::uuid[], $11::jsonb, $12)
-             on conflict (call_id, seq) do nothing`,
-            [
-              claimed.tenant_id,
-              claimed.id,
-              t.seq,
-              t.role,
-              t.text,
-              t.language,
-              t.node_id,
-              t.interrupted,
-              t.guardrail_hits,
-              t.facts.map((f) => f.chunk_id),
-              t.latency ? JSON.stringify(t.latency) : null,
-              Math.round(t.started_ms),
-            ],
-          )
-            .then(() => undefined)
-            .catch((err) => { logger.warn({ callId: claimed.id, phone: maskPhone(claimed.customer_phone), err: String(err) }, 'turn_persist_failed'); })
+          const p = saveOrKeep(deps, { what: 'turn', callId: claimed.id, tenantId: claimed.tenant_id, turn: t })
             .finally(() => { pendingTurnWrites.delete(p); });
           pendingTurnWrites.add(p);
         },
@@ -1160,6 +1230,10 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
               [claimed.id],
             ).catch(() => {});
           }
+        },
+        fields(f) { // so that another instance can go on if this one dies
+          void deps.db.query(`update public.calls set fields = $2::jsonb where id = $1 and status = 'in_progress' and stream_id = $3`, [claimed.id, JSON.stringify(f), msg.start.streamId])
+            .catch((err) => logger.warn({ callId: claimed.id, err: String(err) }, 'call_fields_save_failed'));
         },
         async finish(r: CallResult) {
           if (r.transfer && r.transfer_ready) {
@@ -1229,41 +1303,20 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
 
           closeSocket();
           try {
+            if (!(await noteStreamDone(claimed.id, msg.start.streamId))) {
+              recorder?.discard();
+              logger.warn({ callId: claimed.id }, 'call_taken_over');
+              return;
+            }
             if (pendingTurnWrites.size > 0) await Promise.allSettled([...pendingTurnWrites]);
             const recPath = `${claimed.tenant_id}/${claimed.id}.wav`;
             const rec = recorder ? await recorder.finish(deps.storage, recPath) : null;
             const metricsToSave = rec ? { ...r.metrics, peaks: rec.peaks } : r.metrics;
-            await deps.db.query(
-              `update public.calls
-               set status = case when status in ('completed','failed','busy','no_answer','canceled') then status else $1 end,
-                   outcome = coalesce(outcome, $2),
-                   ended_by = coalesce(ended_by, $3),
-                   answered_by = case when answered_by in ('machine', 'ivr', 'screening') and $4 = 'human' then answered_by else $4 end,
-                   language = $5,
-                   fields = $6::jsonb,
-                   transfer_to_e164 = $7,
-                   transfer_reason = $8,
-                   metrics = coalesce(metrics, '{}'::jsonb) || $9::jsonb,
-                   error = coalesce(error, $10),
-                   recording_path = coalesce(recording_path, $11),
-                   ended_at = coalesce(ended_at, $13::timestamptz)
-               where id = $12`,
-              [
-                r.status,
-                r.outcome,
-                r.ended_by,
-                r.answered_by,
-                r.language,
-                JSON.stringify(r.fields),
-                r.transfer?.to ?? null,
-                r.transfer?.reason ?? null,
-                JSON.stringify(metricsToSave),
-                r.error,
-                rec ? recPath : null,
-                claimed.id,
-                deps.now(),
-              ],
-            ).catch((err) => logger.error({ callId: claimed.id, err: String(err) }, 'call_finish_db_failed'));
+            const { callback_at, ...result } = r;
+            await saveOrKeep(deps, {
+              what: 'end', callId: claimed.id, tenantId: claimed.tenant_id, result: { ...result, metrics: metricsToSave },
+              callbackAt: callback_at?.toISOString() ?? null, endedAt: deps.now().toISOString(), recordingPath: rec ? recPath : null,
+            });
             live.state(r.status, r.outcome);
             await releaseCallHolds(deps.db, claimed.tenant_id, claimed.id).catch((err) =>
               logger.warn({ callId: claimed.id, err: String(err) }, 'release_call_holds_failed'),
@@ -1292,7 +1345,7 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
         tools: toolsFn,
         sink,
         skipOpening: openingSentEarly,
-        waitForHello: transferResume ? false : undefined,
+        waitForHello: resumed ? false : undefined,
         speed: o.speed,
         recorder: recorder ?? undefined,
         monitor,
@@ -1303,9 +1356,10 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
         dispatchToSession(session, ev);
       }
       } catch (err) {
-        startSpeaker?.done();
         bufferedEvents.length = 0;
         logger.warn({ subject, err: String(err) }, 'media_start_failed');
+        if (callRow && startSpeaker && !session && !closed) await playBusyAndClose(ws, callRow, startSpeaker, msg.start.streamId, waitPlayed, 'error'); // never silence because of our own error
+        else startSpeaker?.done();
         closeSocket();
       }
     }
@@ -1325,8 +1379,17 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
     );
   }
 
+  let replaying = false;
+  /** Runs with the heartbeat, about once a minute: what an outage kept from the database goes in as soon as it is back. */
+  async function replay(): Promise<void> {
+    if (replaying) return;
+    replaying = true;
+    try { await replayKept(deps); } finally { replaying = false; }
+  }
+
   async function drain(timeoutMs = DEFAULT_DRAIN_TIMEOUT_MS): Promise<void> {
     registry.draining = true;
+    await heartbeat().catch((err) => logger.warn({ err: String(err) }, 'voice_heartbeat_failed')); // the dialler stops counting on us now, not at the next beat
     const deadline = Date.now() + timeoutMs;
     while ((registry.size > 0 || inFlightStarts > 0) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50));
@@ -1349,5 +1412,5 @@ export function buildVoiceServer(deps: Deps, o: VoiceServerOpts = {}) {
     await app.close();
   }
 
-  return { app, bootId, workerId, registry, listen, close, heartbeat, drain };
+  return { app, bootId, workerId, registry, listen, close, heartbeat, replay, drain };
 }

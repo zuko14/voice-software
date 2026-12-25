@@ -1,6 +1,8 @@
-import { extractText, getDocumentProxy } from 'unpdf';
+import { extractImages, extractText, getDocumentProxy } from 'unpdf';
 import { AppError } from '../lib/errors.ts';
+import { log } from '../lib/log.ts';
 import type { safeFetch } from '../lib/http.ts';
+import { scanJpeg } from './scan.ts';
 
 export type Section = { heading: string; text: string; page: number | null };
 
@@ -29,15 +31,43 @@ function fromText(text: string, page: number | null): Section[] {
   const lines = text.split('\n').map((l) => l.trim());
   let started = false; // a heading has been seen
   let since = false;   // text has come since the last heading
+  const last = lines.findLastIndex(Boolean);
   return build(lines.map((l, i): [string, boolean] => {
-    const heading = l.length > 0 && l.length <= 80 && !/[.?!।:,;]$/.test(l) && !/^[-*•“"'‘]/.test(l) && (since || !started) && lines.slice(i + 1).some(Boolean);
+    const heading = l.length > 0 && l.length <= 80 && !/[.?!।:,;]$/.test(l) && !/^[-*•“"'‘]/.test(l) && (since || !started) && i < last;
     if (heading) { started = true; since = false; } else if (l) since = true;
     return [l, heading];
   }), page);
 }
 
 // ---------- web pages ----------
-const DROPPED = /<(script|style|nav|footer|noscript|svg|head|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+// The page is a stranger's: every step here reads it once from start to end. A pattern that starts again at each "<" would hold the worker (and the dialer in it) for minutes on one bad page.
+function dropComments(html: string): string {
+  let out = '';
+  for (let i = 0; ;) {
+    const start = html.indexOf('<!--', i);
+    if (start < 0) return out + html.slice(i);
+    out += html.slice(i, start);
+    const end = html.indexOf('-->', start + 4);
+    if (end < 0) return out; // never closed: a browser hides the rest too
+    i = end + 3;
+  }
+}
+function dropBlocks(html: string): string {
+  const open = /<(script|style|nav|footer|noscript|svg|head|template)\b/gi;
+  const unclosed = new Set<string>();
+  let out = '';
+  let i = 0;
+  for (let m; (m = open.exec(html));) {
+    const name = m[1]!.toLowerCase();
+    if (unclosed.has(name)) continue;
+    const close = new RegExp(`</${name}\\s*>`, 'gi');
+    close.lastIndex = open.lastIndex;
+    if (!close.exec(html)) { unclosed.add(name); continue; }
+    out += html.slice(i, m.index);
+    i = open.lastIndex = close.lastIndex;
+  }
+  return out + html.slice(i);
+}
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 const entities = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
   if (e[0] !== '#') return NAMED[e.toLowerCase()] ?? m;
@@ -46,19 +76,21 @@ const entities = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e
 });
 
 function fromHtml(html: string): Section[] {
-  const text = html.replace(/<!--[\s\S]*?-->/g, '').replace(DROPPED, '').replace(/\s+/g, ' ')
-    .replace(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]\s*>/gi, '\n\u0001$1\n')
-    .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/h[4-6]|\/section|\/article|\/table|\/ul|\/ol)\b[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, '');
+  const text = dropBlocks(dropComments(html)).replace(/\s+/g, ' ')
+    .replace(/<h[1-3]\b[^<>]*>/gi, '\n\u0001')
+    .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/h[1-6]|\/section|\/article|\/table|\/ul|\/ol)\b[^<>]*>/gi, '\n')
+    .replace(/<[^<>]+>/g, '');
   return build(entities(text).split('\n').map((l): [string, boolean] => [l.replace(/^\u0001/, '').replace(/\s+/g, ' ').trim(), l.startsWith('\u0001')]).filter(([l]) => l), null);
 }
 
 const NOT_A_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|ico|zip|css|js|json|xml|mp[34]|docx?|xlsx?|pptx?)$/i;
 function linksOf(html: string, from: URL): string[] {
   const out: string[] = [];
-  for (const m of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+  for (const m of dropComments(html).matchAll(/<a\s[^<>]*>/gi)) {
+    const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[0]);
+    if (!href) continue;
     try {
-      const u = new URL(entities(m[1] ?? m[2] ?? m[3] ?? ''), from);
+      const u = new URL(entities(href[1] ?? href[2] ?? href[3] ?? ''), from);
       u.hash = '';
       if ((u.protocol === 'http:' || u.protocol === 'https:') && u.host === from.host && !NOT_A_PAGE.test(u.pathname)) out.push(u.href);
     } catch { /* not a link we can follow */ }
@@ -103,15 +135,19 @@ async function fromSite(start: string, maxPages: number, get: typeof safeFetch):
 // ---------- PDF ----------
 const LOCKED = 'This PDF is protected with a password. Remove the password and upload it again.';
 
-// shortcut: a page with no text is skipped, not read by OCR: drawing it needs a canvas library we do not have (ADR needed), so `ocrPage` is not called yet.
+const MAX_SCAN_PAGES = 30; // reading a page by eye costs us money
+const SCAN_SIDE = 400;      // smaller pictures are logos and photos, not pages
+const MAX_STRIPS = 6;       // some scanners cut one page into strips
+
 // The time limit does not stop PDF.js, it only stops us waiting; upgrade to a worker thread if one slow file ever blocks the worker.
-async function fromPdf(bytes: Buffer | undefined, maxPages: number | undefined): Promise<Section[]> {
+async function fromPdf(bytes: Buffer | undefined, maxPages: number | undefined, ocrPage?: (images: Buffer[]) => Promise<string>): Promise<Section[]> {
   if (!bytes || bytes.subarray(0, 5).toString('latin1') !== '%PDF-') throw fail('This file is not a PDF. Upload a PDF, or paste the text instead.');
   if (bytes.includes('/Encrypt')) throw fail(LOCKED);
   let timer: NodeJS.Timeout | undefined;
   const tooSlow = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(fail('This PDF took too long to read. Try a smaller file, or paste the text instead.')), PDF_SECONDS * 1000); });
+  const open = () => getDocumentProxy(new Uint8Array(bytes), { maxImageSize: 16_777_216, verbosity: 0, isOffscreenCanvasSupported: false, isImageDecoderSupported: false });
   const read = async (): Promise<string[]> => {
-    const doc = await getDocumentProxy(new Uint8Array(bytes), { maxImageSize: 16_777_216, verbosity: 0 });
+    const doc = await open();
     try {
       const pages = Array.from({ length: Math.min(doc.numPages, maxPages ?? DEFAULT_PDF_PAGES) }, (_, i) => i + 1);
       return (await extractText(doc, { mergePages: false, pages })).text;
@@ -124,17 +160,29 @@ async function fromPdf(bytes: Buffer | undefined, maxPages: number | undefined):
     if (e instanceof AppError) throw e;
     throw fail((e as Error).name === 'PasswordException' ? LOCKED : 'We could not read this PDF. Save it again as a PDF, or paste the text instead.');
   } finally { clearTimeout(timer); }
+  // A page without words is a picture of a page: the picture itself is in the file, so nothing has to be drawn.
+  const scans = pages.flatMap((t, i) => (t.trim() ? [] : [i])).slice(0, MAX_SCAN_PAGES);
+  if (ocrPage && scans.length) {
+    const doc = await open();
+    try {
+      for (const i of scans) {
+        const found = await extractImages(doc, i + 1).catch((e) => { log.warn({ page: i + 1, err: String(e) }, 'pdf_images_unreadable'); return []; });
+        const strips = found.filter((x) => Math.max(x.width, x.height) >= SCAN_SIDE).slice(0, MAX_STRIPS);
+        if (strips.length) pages[i] = await ocrPage(await Promise.all(strips.map(scanJpeg)));
+      }
+    } finally { await doc.loadingTask.destroy(); }
+  }
   const sections = pages.flatMap((t, i) => fromText(t, i + 1));
-  if (sections.length === 0) throw fail('We could not find any text in this PDF. If it is a scan, type or paste the text instead.');
+  if (sections.length === 0) throw fail('We could not find any text in this PDF. If it is a scan, take a sharper copy, or type or paste the text instead.');
   return sections;
 }
 
 /** Turns what a client gave us into sections of text for the fact builder (05 §5.1). Throws an AppError whose message says what is wrong, in plain words. */
 export async function extractSections(
   o: { kind: 'pdf' | 'url' | 'text' | 'faq'; bytes?: Buffer; url?: string; maxPages?: number; text?: string; items?: Array<{ question: string; answer: string }> },
-  d: { fetch: typeof safeFetch; ocrPage?(png: Buffer): Promise<string> },
+  d: { fetch: typeof safeFetch; ocrPage?(images: Buffer[]): Promise<string> },
 ): Promise<Section[]> {
-  if (o.kind === 'pdf') return fromPdf(o.bytes, o.maxPages);
+  if (o.kind === 'pdf') return fromPdf(o.bytes, o.maxPages, d.ocrPage);
   if (o.kind === 'url') return fromSite(o.url ?? '', o.maxPages ?? 10, d.fetch);
   if (o.kind === 'faq') {
     const rows = (o.items ?? []).map((i) => ({ q: i.question.trim(), a: i.answer.trim() })).filter((r) => r.q && r.a);

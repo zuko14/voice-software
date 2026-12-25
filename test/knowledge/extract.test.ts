@@ -1,3 +1,6 @@
+import sharp from 'sharp';
+import { createScanReader } from '../../src/knowledge/scan.ts';
+import type { Llm, Msg } from '../../src/lib/deps.ts';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -104,4 +107,67 @@ test('website: a 404, a link that is not a web page, a page with no words, an ad
   await failsWith(extractSections({ kind: 'url', url: `${SITE}/` }, { fetch: down }), /could not reach that website/i);
   const big: typeof safeFetch = async () => { throw new AppError('payload_too_large', 'response too large'); };
   await failsWith(extractSections({ kind: 'url', url: `${SITE}/` }, { fetch: big }), /too big/i);
+});
+
+test('a page made to be slow is read in one pass, and headings, menus and stray "<" still come out right', async () => {
+  const page = (html: string) => extractSections({ kind: 'url', url: 'http://a.test/', maxPages: 1 }, {
+    fetch: (async () => ({ status: 200, headers: new Headers({ 'content-type': 'text/html' }), body: Buffer.from(html) })) as never,
+  });
+  const t0 = performance.now();
+  for (const unit of ['<!--', '<', '<a ', '<a href=" ', '<script>', '<h1>']) await page(unit.repeat(500_000 / unit.length)).catch(() => {});
+  await extractSections({ kind: 'text', text: `${'Ab\n\n'.repeat(100_000)}x.` }, { fetch: null as never });
+  assert.ok(performance.now() - t0 < 5_000, 'half a megabyte of each must not take minutes');
+  assert.deepEqual(await page('<head><title>T</title></head><!-- no --><h1 class="a">Fees</h1><p>Age 5 < 6 is <b>free</b>.</p><script>if (a<b) x()</script><p>Open'), [
+    { heading: 'Fees', text: 'Age 5 < 6 is free.\nOpen', page: null },
+  ]);
+});
+
+/** A PDF whose pages are pictures: what an office scanner makes. */
+async function scannedPdf(jpegs: Buffer[]): Promise<Buffer> {
+  const parts: Buffer[] = [Buffer.from('%PDF-1.4\n')];
+  const at: number[] = [];
+  const add = (n: number, head: string, body?: Buffer) => {
+    at[n] = parts.reduce((s, p) => s + p.length, 0);
+    parts.push(Buffer.from(`${n} 0 obj\n${head}\n`), ...(body ? [Buffer.from('stream\n'), body, Buffer.from('\nendstream\n')] : []), Buffer.from('endobj\n'));
+  };
+  add(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  add(2, `<< /Type /Pages /Count ${jpegs.length} /Kids [${jpegs.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`);
+  for (const [i, j] of jpegs.entries()) {
+    const n = 3 + i * 3;
+    const m = await sharp(j).metadata();
+    const draw = Buffer.from('q 595 0 0 842 0 0 cm /Im0 Do Q');
+    add(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 ${n + 1} 0 R >> >> /Contents ${n + 2} 0 R >>`);
+    add(n + 1, `<< /Type /XObject /Subtype /Image /Width ${m.width} /Height ${m.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.length} >>`, j);
+    add(n + 2, `<< /Length ${draw.length} >>`, draw);
+  }
+  const start = parts.reduce((s, p) => s + p.length, 0);
+  parts.push(Buffer.from(`xref\n0 ${at.length}\n0000000000 65535 f \n${at.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer << /Size ${at.length} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`));
+  return Buffer.concat(parts);
+}
+const pageJpeg = (words: string) => sharp({ create: { width: 900, height: 1200, channels: 3, background: 'white' } })
+  .composite([{ input: Buffer.from(`<svg width="900" height="1200"><text x="80" y="200" font-size="48">${words}</text></svg>`) }]).jpeg().toBuffer();
+
+test('a scanned PDF is read from the pictures of its pages, and a number the two readers do not agree on is left out', async () => {
+  const bytes = await scannedPdf([await pageJpeg('Fees'), await pageJpeg('Timings')]);
+  const seen: Array<{ model: string; width?: number }> = [];
+  const pages: Record<string, string[]> = {
+    a: ['Dance class fees\nMonthly fee is 3,500 rupees.\nAdmission fee is 1,000 rupees.', 'Classes run from 5 PM to 7 PM.'],
+    b: ['Dance class fees\nMonthly fee is 3500 rupees.\nAdmission fee is 1,600 rupees.', 'Classes run from 5 PM to 7 PM.'],
+  };
+  const llm = { json: async (o: { models: string[]; messages: Msg[]; schema: { parse(x: unknown): unknown } }) => {
+    const img = (o.messages[1]!.content as Array<{ type: string; base64?: string }>).find((p) => p.type === 'image')!;
+    const model = o.models[0]!;
+    seen.push({ model, width: (await sharp(Buffer.from(img.base64!, 'base64')).metadata()).width });
+    return { value: o.schema.parse({ text: pages[model.split('/')[0]!]!.shift() }) };
+  } } as unknown as Llm;
+  const ocrPage = createScanReader(llm, ['a/one', 'a/two', 'b/one'], { purpose: 'knowledge_builder', tenantId: null });
+  const out = await extractSections({ kind: 'pdf', bytes }, { ...none, ocrPage });
+  const all = out.map((s) => `${s.page} ${s.heading} ${s.text}`).join('\n');
+  assert.match(all, /1 Dance class fees Monthly fee is 3,500/);
+  assert.match(all, /2 .*5 PM to 7 PM/);
+  assert.doesNotMatch(all, /Admission/, 'one reader saw 1,000 and the other 1,600');
+  assert.deepEqual([...new Set(seen.map((s) => s.model))].sort(), ['a/one', 'b/one'], 'two makers, not two models of one');
+  assert.equal(seen[0]!.width, 900);
+  await failsWith(extractSections({ kind: 'pdf', bytes }, none), /could not find any text/i);
+  await assert.rejects(extractSections({ kind: 'pdf', bytes }, { ...none, ocrPage: async () => { throw new Error('model away'); } }), /model away/, 'an outage is tried again, not blamed on the file');
 });

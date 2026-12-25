@@ -3,7 +3,7 @@ import { auditMoney } from '../billing/audit.ts';
 import { creditAlert } from '../billing/credits.ts';
 import { rollCycles } from '../billing/cycle.ts';
 import { chargeMonthly, reconcile } from '../billing/reconcile.ts';
-import type { Handlers } from '../db/queue.ts';
+import { LAST_ATTEMPT, type Handlers } from '../db/queue.ts';
 import { billCall } from '../dialer/billing.ts';
 import { tick as tickAutomations } from '../dialer/automations.ts';
 import { finalizeCall } from '../dialer/finalize.ts';
@@ -64,10 +64,10 @@ export const handlers: Handlers = {
   },
   'message.send': async (p, c) => {
     if (!c.tenantId) throw new Error('message.send needs a client');
-    await sendMessageJob(c.deps, c.tenantId, p.message_id);
+    await sendMessageJob(c.deps, c.tenantId, p.message_id, { lastTry: c.attempt >= LAST_ATTEMPT });
   },
   'chat.reply': async (p, c) => {
-    await replyToChat(c.deps, p.chat_id);
+    await replyToChat(c.deps, p.chat_id, { lastTry: c.attempt >= LAST_ATTEMPT });
   },
   'webhook.deliver': async (p, c) => {
     await deliverWebhook(c.deps, p.delivery_id, { attempt: c.attempt });

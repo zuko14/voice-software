@@ -778,7 +778,7 @@
         text?: string;
         items?: Array<{ question: string; answer: string }>;
       },
-      d: { fetch: typeof safeFetch; ocrPage?(png: Buffer): Promise<string> },
+      d: { fetch: typeof safeFetch; ocrPage?(images: Buffer[]): Promise<string> },
     ): Promise<Section[]>;
     ```
   - **Enforce:** upload tickets are limited to the tenant's folder, size and type; the server re-checks the first bytes of the file, not its name. Website import stays on the same host, at most `max_pages`, skips `nav`, `footer`, `script`. An encrypted PDF, an empty page and a 404 each set `failed` with a sentence the admin understands. Deleting a document deletes its facts and bumps the revision. Creating a document enqueues job `knowledge.ingest`.

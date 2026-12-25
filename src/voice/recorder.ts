@@ -109,6 +109,9 @@ export class Recorder {
     this.#writeChannel(1, startFrame, pcm, samples);
   }
 
+  /** Another instance went on with this call: what was recorded here is not the recording of the call. */
+  discard(): void { this.#abortOnDiskError('discarded', 'call taken over'); }
+
   async finish(storage: Storage, path: string): Promise<{ durationMs: number; peaks: VoiceSegment[] } | null> {
     if (this.#disabled) return null;
     if (this.#uploaded) return { durationMs: this.#durationMs, peaks: this.#peaks };

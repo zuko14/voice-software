@@ -464,7 +464,9 @@ async function retryCandidateWithReasons(
   const nextHash = specHash(applied.spec);
   if (nextHash === o.baseSpecHash || nextHash === o.prevCandidateSpecHash) return false;
 
-  await deps.db.tx(async (tx) => {
+  return deps.db.tx(async (tx) => {
+    const open = await tx.query(`select 1 from public.improvement_proposals where tenant_id = $1 and id = $2 and status = 'testing' for update`, [o.tenantId, o.proposalId]);
+    if (open.length === 0) return false; // rejected while it was being tested
     const [ver] = await tx.query<{ id: string }>(
       `insert into public.agent_versions(
          tenant_id, agent_id, version, status, spec, spec_hash, source, parent_version_id
@@ -495,9 +497,8 @@ async function retryCandidateWithReasons(
       { proposal_id: o.proposalId },
       { tenantId: o.tenantId, dedupe: `improve.regress:${o.proposalId}:retry` },
     );
+    return true;
   });
-
-  return true;
 }
 
 /**
@@ -546,10 +547,11 @@ export async function regress(
   const patch = parsedPatch.data;
 
   if (proposal.status === 'draft') {
-    await deps.db.query(
-      `update public.improvement_proposals set status = 'testing' where tenant_id = $1 and id = $2`,
+    const started = await deps.db.query(
+      `update public.improvement_proposals set status = 'testing' where tenant_id = $1 and id = $2 and status = 'draft' returning id`,
       [proposal.tenant_id, proposal.id],
     );
+    if (started.length === 0) return null;
   }
 
   const baseBrain = await loadBrain(deps.db, proposal.tenant_id, proposal.base_version_id);
@@ -695,7 +697,7 @@ export async function regress(
         [proposal.tenant_id, runId, JSON.stringify(results), JSON.stringify(errVerdict)],
       );
       await tx.query(
-        `update public.improvement_proposals set status = 'test_failed' where tenant_id = $1 and id = $2`,
+        `update public.improvement_proposals set status = 'test_failed' where tenant_id = $1 and id = $2 and status = 'testing'`,
         [proposal.tenant_id, proposal.id],
       );
     });
@@ -722,10 +724,12 @@ export async function regress(
           where tenant_id = $1 and id = $2`,
         [proposal.tenant_id, runId, JSON.stringify(results), JSON.stringify(v)],
       );
-      await tx.query(
-        `update public.improvement_proposals set status = 'awaiting_approval' where tenant_id = $1 and id = $2`,
+      // Only while it is still being tested: a suggestion the admin rejected meanwhile stays rejected.
+      const asked = await tx.query(
+        `update public.improvement_proposals set status = 'awaiting_approval' where tenant_id = $1 and id = $2 and status = 'testing' returning id`,
         [proposal.tenant_id, proposal.id],
       );
+      if (asked.length === 0) return;
       await tx.query(
         `insert into public.audit_log(tenant_id, actor_kind, action, target, detail)
          values($1, 'engine', 'proposal.regress.pass', $2, $3::jsonb)`,
@@ -772,7 +776,7 @@ export async function regress(
 
   if (!retried) {
     await deps.db.query(
-      `update public.improvement_proposals set status = 'test_failed' where tenant_id = $1 and id = $2`,
+      `update public.improvement_proposals set status = 'test_failed' where tenant_id = $1 and id = $2 and status = 'testing'`,
       [proposal.tenant_id, proposal.id],
     );
   }

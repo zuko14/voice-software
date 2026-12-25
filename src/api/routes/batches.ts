@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { encodeCursor } from '../../billing/credits.ts';
+import { ISO } from './owner-tenants.ts';
 import { BatchCreate, BatchPage, BatchRow, CsvPreview } from '../../contracts/api.ts';
 import { Id, IsoTime, PageQuery } from '../../contracts/common.ts';
 import { enqueue } from '../../db/queue.ts';
@@ -273,8 +274,8 @@ export function batchRoutes(app: FastifyInstance): void {
     reply: BatchPage,
     handler: async (c) => {
       const cursor = c.query.cursor ? decodeCursor(c.query.cursor) : null;
-      const rows = await c.db.query<BatchDb>(
-        `select id, source, label, status, counts, error, created_at
+      const rows = await c.db.query<BatchDb & { cursor_at: string }>(
+        `select id, source, label, status, counts, error, created_at, ${ISO('created_at')} as cursor_at
          from public.lead_batches
          where tenant_id = $1
            and ($2::timestamptz is null or (created_at, id) < ($2::timestamptz, $3::uuid))
@@ -287,7 +288,7 @@ export function batchRoutes(app: FastifyInstance): void {
       const last = slice.at(-1);
       return {
         items: slice.map(toBatchRow),
-        next_cursor: more && last ? encodeCursor([last.created_at.toISOString(), last.id]) : null,
+        next_cursor: more && last ? encodeCursor([last.cursor_at, last.id]) : null,
       };
     },
   });

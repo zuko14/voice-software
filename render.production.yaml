@@ -17,7 +17,7 @@ services:
     runtime: node
     region: singapore
     plan: 1c-2g
-    numInstances: 1
+    numInstances: 2
     buildCommand: npm ci
     startCommand: npm run start:voice
     healthCheckPath: /healthz

@@ -147,7 +147,7 @@ export function ReportsPage() {
         )}
       </div>
 
-      <section className="pane stack" style={{ padding: 16 }} aria-label="Report filters">
+      <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label="Report filters">
         <div className="grid">
           <Field label={homeText.reports.from} type="date" value={from} onChange={(e) => update({ from: e.target.value })} />
           <Field label={homeText.reports.to} type="date" value={to} onChange={(e) => update({ to: e.target.value })} />
@@ -264,7 +264,7 @@ export function ReportsPage() {
                   noteHeader={homeText.reports.cols.wonAfter}
                 />
 
-                <section className="pane stack" style={{ padding: 16 }} aria-label={homeText.reports.topQuestionsTitle}>
+                <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={homeText.reports.topQuestionsTitle}>
                   <h2>{homeText.reports.topQuestionsTitle}</h2>
                   {d.top_questions.length === 0 ? (
                     <p className="quiet small" style={{ margin: 0 }}>{homeText.reports.empty}</p>
@@ -299,7 +299,7 @@ export function ReportsPage() {
                 </section>
               </div>
 
-              <section className="pane stack" style={{ padding: 16 }} aria-label={homeText.reports.speedTitle}>
+              <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={homeText.reports.speedTitle}>
                 <h2>{homeText.reports.speedTitle}</h2>
                 <div className="grid">
                   <div>
@@ -331,7 +331,7 @@ export function ReportsPage() {
                 </div>
               </section>
 
-              <section className="pane stack" style={{ padding: 16 }} aria-label={homeText.reports.missionsTitle}>
+              <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={homeText.reports.missionsTitle}>
                 <h2>{homeText.reports.missionsTitle}</h2>
                 <Table
                   caption={homeText.reports.missionsCaption}
@@ -352,7 +352,7 @@ export function ReportsPage() {
               </section>
 
               {hasCampaigns && (campaignsQ.data?.items.length ?? 0) > 0 && (
-                <section className="pane stack" style={{ padding: 16 }} aria-label={homeText.reports.campaignsTitle}>
+                <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={homeText.reports.campaignsTitle}>
                   <h2>{homeText.reports.campaignsTitle}</h2>
                   <Table
                     caption={homeText.reports.campaignsCaption}
@@ -378,7 +378,7 @@ export function ReportsPage() {
               )}
 
               {(agentsQ.data?.items.length ?? 0) > 0 && (
-                <section className="pane stack" style={{ padding: 16 }} aria-label={homeText.reports.agentsTitle}>
+                <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={homeText.reports.agentsTitle}>
                   <h2>{homeText.reports.agentsTitle}</h2>
                   <Table
                     caption={homeText.reports.agentsCaption}

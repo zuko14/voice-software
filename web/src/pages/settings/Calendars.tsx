@@ -153,7 +153,7 @@ export function CalendarsSettings() {
         )}
       </div>
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <QueryState
           q={q}
           isEmpty={(list) => list.length === 0}

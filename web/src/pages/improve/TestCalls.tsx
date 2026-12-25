@@ -152,7 +152,7 @@ export function TestCalls({ agents, readOnly }: { agents: AgentRow[]; readOnly: 
       {!readOnly && showNew && (
         <form
           className="pane stack"
-          style={{ padding: 16 }}
+          style={{ padding: 'var(--pad)' }}
           onSubmit={(e) => {
             e.preventDefault();
             const n = name.trim();
@@ -303,7 +303,7 @@ export function TestCalls({ agents, readOnly }: { agents: AgentRow[]; readOnly: 
       {!readOnly && (
         <form
           className="pane stack"
-          style={{ padding: 16 }}
+          style={{ padding: 'var(--pad)' }}
           onSubmit={(e) => {
             e.preventDefault();
             if (!pickCallId) { setFromCallErr(improveText.testCalls.chooseCall); return; }

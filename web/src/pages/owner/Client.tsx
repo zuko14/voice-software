@@ -95,7 +95,7 @@ function Summary({ d, owner }: { d: Detail; owner: boolean }) {
   const close = () => setDlg(null);
   const suspended = d.tenant.status === 'suspended';
   return (
-    <div className="stack">
+    <div className="pane stack" style={{ padding: 'var(--pad)' }}>
       <p style={{ margin: 0 }}>{d.subscription ? ownerText.client.planName(d.subscription.plan_name) : ownerText.client.planNone}. <span className="nums">{ownerText.client.creditsLeft(d.tenant.credits_left)}.</span></p>
       <h2>{ownerText.client.goLive}</h2>
       <ul className="list">
@@ -127,7 +127,7 @@ function PlanEditor({ d, plans }: { d: Detail; plans: Plan[] }) {
     onSuccess: refresh,
   });
   return (
-    <div className="stack">
+    <div className="pane stack" style={{ padding: 'var(--pad)' }}>
       <p style={{ margin: 0 }}>{d.subscription ? ownerText.client.started(d.subscription.cycle_start) : ownerText.client.planNone}</p>
       <p className="quiet small" style={{ margin: 0 }}>{ownerText.client.planLine}</p>
       <PlanFields s={s} plans={plans} />

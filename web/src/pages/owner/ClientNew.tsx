@@ -119,7 +119,7 @@ function Form({ plans }: { plans: Plan[] }) {
   }
 
   return (
-    <form className="stack" onSubmit={submit} noValidate>
+    <form className="pane stack" style={{ padding: 'var(--pad)', gap: 28 }} onSubmit={submit} noValidate>
       <fieldset>
         <legend>{ownerText.form.business}</legend>
         <div className="grid">

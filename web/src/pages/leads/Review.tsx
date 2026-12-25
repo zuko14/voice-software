@@ -193,7 +193,7 @@ export function ReviewPage() {
       {(loading || (!current && loadingMore)) && <p role="status" className="quiet">{t.errors.loading}</p>}
 
       {!loading && loadError != null && (
-        <div role="alert" className="pane stack" style={{ padding: 16 }}>
+        <div role="alert" className="pane stack" style={{ padding: 'var(--pad)' }}>
           <p style={{ margin: 0 }}>{loadError instanceof UiError ? loadError.message : t.errors.generic}</p>
           <div><Button onClick={() => void loadInitial()}>{t.errors.retry}</Button></div>
         </div>
@@ -208,7 +208,7 @@ export function ReviewPage() {
       )}
 
       {!loading && current && (
-        <section className="pane stack review-card" style={{ padding: 16 }} aria-label={l.review.title}>
+        <section className="pane stack review-card" style={{ padding: 'var(--pad)' }} aria-label={l.review.title}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="small quiet nums">{l.review.progress(reviewedCount + 1, totalKnown)}{nextCursor ? '+' : ''}</span>
             {current.bbox && (

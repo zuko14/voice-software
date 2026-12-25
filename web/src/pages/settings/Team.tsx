@@ -82,7 +82,7 @@ export function TeamSettings() {
         )}
       </div>
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <strong>{s.settings.team.rolesTitle}</strong>
         <ul className="list">
           {ROLES.map((r) => (
@@ -93,7 +93,7 @@ export function TeamSettings() {
 
       {err && <p role="alert" className="notice" style={{ margin: 0 }}>{err}</p>}
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <QueryState
           q={q}
           isEmpty={(d) => d.items.length === 0}

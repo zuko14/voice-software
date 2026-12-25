@@ -268,3 +268,80 @@ test('sendMessageJob charges credits once, records msg:<id> cost, refunds on ref
   assert.equal(sentAfterTopup?.status, 'sent');
   assert.equal(sentAfterTopup?.error, null);
 });
+
+test('a message that needs a second try is paid once, and one that never goes out is paid back and marked failed', async () => {
+  const s = await seedTenant(db, { leads: 2 });
+  const deps = fakeDeps({ db });
+  await seedMessaging(s.tenantId, deps.env.ENCRYPTION_KEY, { accountId: s.accountId, numberId: s.numberId });
+  const tpl = await createTemplate(s.tenantId, { channel: 'whatsapp', name: 'second_try' });
+  const left = async () => (await db.query<{ n: number }>(`select (monthly_left + extra_left)::int as n from subscriptions where tenant_id = $1`, [s.tenantId]))[0]!.n;
+  const queue = async (i: number) => (await queueMessage(db, { tenantId: s.tenantId, templateId: tpl, leadId: s.leadIds[i]!, values: { name: 'Ravi', date: '16 Dec' }, key: `try:${randomUUID()}` }))!;
+  const down = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch;
+  const up = (async () => new Response(JSON.stringify({ messages: [{ id: `wamid.${randomUUID()}` }] }), { status: 200 })) as unknown as typeof fetch;
+
+  const before = await left();
+  const a = await queue(0);
+  await assert.rejects(sendMessageJob(deps, s.tenantId, a, { fetchFn: down }));
+  await sendMessageJob(deps, s.tenantId, a, { fetchFn: up });
+  assert.equal(before - (await left()), 1, 'sent once, paid once');
+
+  const b = await queue(1);
+  await assert.rejects(sendMessageJob(deps, s.tenantId, b, { fetchFn: down }));
+  await sendMessageJob(deps, s.tenantId, b, { fetchFn: down, lastTry: true });
+  const [row] = await db.query<{ status: string }>(`select status from messages where id = $1`, [b]);
+  assert.equal(row!.status, 'failed');
+  assert.equal(before - (await left()), 1, 'nothing went out, nothing is paid');
+});
+
+test('an SMS that stands in for WhatsApp and meets a busy provider is tried again by its own job', async () => {
+  const s = await seedTenant(db, { leads: 1 });
+  const deps = fakeDeps({ db });
+  await seedMessaging(s.tenantId, deps.env.ENCRYPTION_KEY, { accountId: s.accountId, numberId: s.numberId });
+  const tpl = await createTemplate(s.tenantId, { channel: 'whatsapp', name: 'stand_in' });
+  await createTemplate(s.tenantId, { channel: 'sms', name: 'stand_in', dlt: '110716000000098' });
+  const wa = (await queueMessage(db, { tenantId: s.tenantId, templateId: tpl, leadId: s.leadIds[0]!, values: { name: 'Ravi', date: '16 Dec' }, key: `fb:${randomUUID()}` }))!;
+  await sendMessageJob(deps, s.tenantId, wa, {
+    fetchFn: (async (u: string) => (String(u).includes('graph.facebook.com')
+      ? new Response(JSON.stringify({ error: { code: 131026, message: 'undeliverable' } }), { status: 400 })
+      : new Response('{}', { status: 503 }))) as unknown as typeof fetch,
+  });
+  const [sms] = await db.query<{ id: string; status: string }>(`select id, status from messages where idempotency_key = $1`, [`fallback:${wa}`]);
+  assert.equal(sms!.status, 'queued');
+  const jobs = await db.query(`select 1 from job_queue where kind = 'message.send' and payload ->> 'message_id' = $1 and status = 'queued'`, [sms!.id]);
+  assert.equal(jobs.length, 1);
+});
+
+test('a message whose answer got lost is not sent twice, costs nothing, and is corrected when the receipt comes', async () => {
+  const s = await seedTenant(db, { leads: 4 });
+  const deps = fakeDeps({ db });
+  await seedMessaging(s.tenantId, deps.env.ENCRYPTION_KEY, { accountId: s.accountId, numberId: s.numberId });
+  const tpl = await createTemplate(s.tenantId, { channel: 'whatsapp', name: 'once_only' });
+  const left = async () => (await db.query<{ n: number }>(`select (monthly_left + extra_left)::int as n from subscriptions where tenant_id = $1`, [s.tenantId]))[0]!.n;
+  const queue = async (i: number) => (await queueMessage(db, { tenantId: s.tenantId, templateId: tpl, leadId: s.leadIds[i]!, values: { name: 'Ravi', date: '16 Dec' }, key: `once:${randomUUID()}` }))!;
+  const row = async (id: string) => (await db.query<{ status: string; error: string | null; send_started_at: Date | null }>(`select status, error, send_started_at from messages where id = $1`, [id]))[0]!;
+  const before = await left();
+  let sent: Array<{ biz_opaque_callback_data?: string }> = [];
+  const lost = (f: () => Response) => (async (_u: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return f(); }) as unknown as typeof fetch;
+
+  for (const [i, f] of [() => { throw new DOMException('timed out', 'TimeoutError'); }, () => new Response('<html>bad gateway</html>', { status: 502 })].entries()) {
+    sent = [];
+    const id = await queue(i);
+    await sendMessageJob(deps, s.tenantId, id, { fetchFn: lost(f) });
+    await sendMessageJob(deps, s.tenantId, id, { fetchFn: lost(f) });
+    assert.equal(sent.length, 1, 'one try, whatever happens');
+    assert.equal(sent[0]!.biz_opaque_callback_data, id, 'Meta sends this back with every receipt');
+    assert.match((await row(id)).error!, /could not confirm/i);
+  }
+  assert.equal(before, await left());
+
+  const died = await queue(2); // the process stopped between the request and our note
+  await db.query(`update messages set send_started_at = now() where id = $1`, [died]);
+  sent = [];
+  await sendMessageJob(deps, s.tenantId, died, { fetchFn: lost(() => new Response('{}', { status: 200 })) });
+  assert.equal(sent.length, 0);
+  assert.equal((await row(died)).status, 'failed');
+
+  const never = await queue(3); // no connection at all: nothing can have arrived, so it is tried again
+  await assert.rejects(sendMessageJob(deps, s.tenantId, never, { fetchFn: (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }) as unknown as typeof fetch }));
+  assert.deepEqual([(await row(never)).status, (await row(never)).send_started_at], ['queued', null]);
+});

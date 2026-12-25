@@ -89,6 +89,7 @@ export type CallResult = {
 export interface CallSink {
   turn(t: z.infer<typeof TurnRow>): void;
   state(status: string, node: string | null): void;
+  fields?(f: Record<string, string>): void; // what is known so far, each time something new is
   finish(r: CallResult): Promise<void>;
 }
 
@@ -128,8 +129,13 @@ const HOLD_SILENCE_MS = 45_000;
 const ACK_COOLDOWN_MS = 8000;
 const MICRO_ACK_WAIT_MS = 250;
 const TOOL_TIMEOUT_MS = 2500;
+const LLM_STALL_MS = 4000; // no word from the model for this long: give it up and ask the next one
+const DNC_WRITE_MS = 1500; // the goodbye waits this long for the do-not-call row; the end of the call writes it again
+const RECENT_SOUND_MS = 1500;
 const ONE_MOMENT_DELAY_MS = 400;
 const FALSE_BARGE_IN_MS = 1500;
+const START_MS = 200; // audio in hand before a part starts to play, so that a small hiccup of the voice provider is not heard
+const MS_PER_CHAR = 65; // about how long speech takes, until the real length is known
 const MAX_TOOL_ROUNDS = 2;
 const MAX_MISSION_SWITCHES = 2;
 const HELLO_GAP_MS = 200;
@@ -181,9 +187,12 @@ function pickInitialLanguage(brain: Brain, info: CallInfo): Lang {
   return brain.spec.languages[0]!;
 }
 
+/** Speech is sent while it is still being made, so how long a part lasts is a guess from its text until the last byte is in. */
+type PartLength = { ms: number };
+
 type OutQueueItem =
-  | { type: 'chunk'; pcm: Buffer; ms: number; itemId: number; text: string | null; itemTotalMs: number; turnGroupId: number }
-  | { type: 'checkpoint'; name: string; itemId: number; text: string | null; isPartEnd: boolean; turnGroupId: number; endMs: number; partConfirmedEndMs: number; partTotalMs: number; onComplete?: () => void };
+  | { type: 'chunk'; pcm: Buffer; ms: number; itemId: number; text: string | null; length: PartLength; turnGroupId: number }
+  | { type: 'checkpoint'; name: string; itemId: number; text: string | null; isPartEnd: boolean; turnGroupId: number; heardMs: number; onComplete?: () => void };
 
 type InFlightCheckpoint = {
   name: string;
@@ -192,7 +201,7 @@ type InFlightCheckpoint = {
   isPartEnd: boolean;
   turnGroupId: number;
   sentMsAtCheckpoint: number;
-  partTotalMs: number;
+  heardMs: number; // of this part, once the checkpoint is played
   graceTimer: unknown;
   onComplete?: () => void;
 };
@@ -234,6 +243,20 @@ type SpeculativeRun = {
   usage: { in: number; cached_in: number; out: number } | null;
   committed: boolean;
   onCommitted: (() => void) | null;
+  run: LlmRun | null; // what the running request writes to; the commit moves it onto the committed turn
+};
+
+type LlmRun = {
+  text: string;
+  seq: number;
+  ac: AbortController;
+  spec?: SpeculativeRun;
+  group?: TurnGroup;
+  latency?: TurnLatency;
+  commitAt?: number;
+  onFirstContent?: () => void;
+  models?: string[];
+  extraMessages?: Msg[];
 };
 
 type ActiveCommitted = {
@@ -311,6 +334,7 @@ export class CallSession {
 
   #customerSpoke = false;
   #silenceStrikes = 0;
+  #lastSoundAt = -Infinity;
   #holdPending = false;
   #timeNote = false;
   #whisper: string | null = null;
@@ -346,7 +370,7 @@ export class CallSession {
   #inFlightCks: InFlightCheckpoint[] = [];
   #turnGroups = new Map<number, TurnGroup>();
   #activeGroupId: number | null = null;
-  #activeItem: { itemId: number; text: string | null; totalMs: number; sentMs: number; confirmedMs: number; turnGroupId: number } | null = null;
+  #activeItem: { itemId: number; text: string | null; length: PartLength; sentMs: number; confirmedMs: number; turnGroupId: number } | null = null;
   #queuedMs = 0;
   #totalSentMs = 0;
   #totalConfirmedMs = 0;
@@ -627,6 +651,7 @@ export class CallSession {
     }
     this.#vad.push(pcm);
     if (this.#vad.speaking) {
+      this.#lastSoundAt = this.#clock.now();
       this.#speechSegStartMs ??= this.#clock.now();
       if (this.#vad.speechMs > this.#prevVadSpeechMs) {
         this.#metrics.addCustomerTalkMs(this.#vad.speechMs - this.#prevVadSpeechMs);
@@ -675,7 +700,7 @@ export class CallSession {
       this.#queuedMs = Math.max(0, this.#totalSentMs - this.#totalConfirmedMs);
       this.#lastPlayedAt = this.#clock.now();
       if (this.#activeItem && this.#activeItem.itemId === ck.itemId) {
-        this.#activeItem.confirmedMs = ck.partTotalMs;
+        this.#activeItem.confirmedMs = ck.heardMs;
       }
       const group = this.#turnGroups.get(ck.turnGroupId);
       if (group) {
@@ -727,10 +752,11 @@ export class CallSession {
     if (this.#finished || this.#ending) return;
     if (val !== null) {
       this.#fields[field.key] = val;
+      this.#sink.fields?.({ ...this.#fields });
       this.#detector.setNode(this.#currentNode()?.answer_kind ?? 'free');
       const prompt = `[customer entered ${field.key} via keypad]`;
       if (!this.#speaking && !this.#inflight) {
-        void this.#startCommittedTurn(prompt, 'okay');
+        this.#run(this.#startCommittedTurn(prompt, 'okay'));
       } else if (!this.#inflight) {
         this.#pendingKeypadTurn = prompt;
       }
@@ -845,9 +871,12 @@ export class CallSession {
 
     if (e.type === 'speech_start' || (e.type === 'partial' && e.text.trim()) || (e.type === 'final' && e.text.trim())) {
       this.#customerSpoke = true;
-      this.#silenceStrikes = 0;
-      this.#clearTimer(this.#silenceTimer);
-      this.#silenceTimer = null;
+      this.#lastSoundAt = this.#clock.now();
+      if (e.type !== 'speech_start') { // a sound alone may be noise: only words stop the silence timer
+        this.#silenceStrikes = 0;
+        this.#clearTimer(this.#silenceTimer);
+        this.#silenceTimer = null;
+      }
       if (this.#falseBargeTimer) {
         this.#clearTimer(this.#falseBargeTimer);
         this.#falseBargeTimer = null;
@@ -974,6 +1003,14 @@ export class CallSession {
       .catch(() => null);
   }
 
+  /** Work nobody waits for: an unexpected error ends the call with the error line, it never takes the process down. */
+  #run(p: Promise<unknown>): void {
+    p.catch((e) => {
+      log.error({ sessionId: this.#info.sessionId, err: String(e) }, 'session_task_failed');
+      return this.#fail(e instanceof Error ? e : new Error(String(e)));
+    }).catch((e) => log.error({ sessionId: this.#info.sessionId, err: String(e) }, 'session_fail_failed'));
+  }
+
   #onDetectorEvent(e: { type: 'eager' | 'resumed' | 'commit'; text: string }): void {
     if (this.#finished || this.#ending || this.#state === 'transferring') return;
 
@@ -999,12 +1036,13 @@ export class CallSession {
       return;
     }
 
-    void this.#handleCommit(e.text);
+    this.#run(this.#handleCommit(e.text));
   }
 
   #estimatedRemainingMs(): number {
     if (!this.#speaking) return 0;
-    const queuedInOut = this.#outQueue.reduce((s, item) => s + (item.type === 'chunk' ? item.ms : 0), 0);
+    const queued = this.#outQueue.reduce((s, item) => s + (item.type === 'chunk' ? item.ms : 0), 0);
+    const queuedInOut = Math.max(queued, this.#activeItem ? this.#activeItem.length.ms - this.#activeItem.sentMs : 0); // the rest of this part may still be on its way to us
     const sentUnconfirmed = Math.max(0, this.#totalSentMs - this.#totalConfirmedMs);
     const elapsedSinceLast = this.#lastPlayedAt !== null
       ? this.#clock.now() - this.#lastPlayedAt
@@ -1037,15 +1075,12 @@ export class CallSession {
       usage: null,
       committed: false,
       onCommitted: null,
+      run: null,
     };
     this.#spec = spec;
+    spec.run = { text: safeText, seq: this.#turnSeq, ac, spec };
 
-    void this.#runLlmTurn({
-      text: safeText,
-      seq: this.#turnSeq,
-      ac,
-      spec,
-    }).catch(() => {});
+    void this.#runLlmTurn(spec.run).catch(() => {});
   }
 
   #discardSpeculative(): void {
@@ -1137,9 +1172,13 @@ export class CallSession {
   }
 
   async #promoteSpeculativeTurn(spec: SpeculativeRun, committedText: string): Promise<void> {
+    // It broke before it said anything: ask again, with the fallback model behind it.
+    if (spec.finished && !spec.doneTurn && spec.parts.length === 0) return this.#startCommittedTurn(committedText, committedText);
     const seq = ++this.#turnSeq;
     const ac = spec.ac;
     this.#inflight = { text: committedText, seq, ac };
+    this.#interruptedAfter = null; // this reply was asked for with these notes
+    this.#pendingCutoffNote = false;
     this.#setState('thinking', this.#currentNode()?.id ?? null);
 
     const commitAt = this.#clock.now();
@@ -1167,6 +1206,7 @@ export class CallSession {
       latency,
       logged: true,
     });
+    Object.assign(spec.run!, { seq, group, latency, commitAt }); // what is still being written now belongs to this turn
 
     for (const part of spec.parts) {
       if ('text' in part && this.#manners.tooSimilar(part.text)) continue;
@@ -1199,6 +1239,10 @@ export class CallSession {
       };
     });
     if (seq !== this.#turnSeq || this.#finished || ac.signal.aborted) return;
+    if (!spec.doneTurn && spec.parts.length === 0) {
+      group.ended = true;
+      return this.#startCommittedTurn(committedText, committedText);
+    }
 
     await this.#finalizeCommittedTurn({
       seq,
@@ -1380,18 +1424,28 @@ export class CallSession {
     });
   }
 
-  async #runLlmTurn(o: {
-    text: string;
-    seq: number;
-    ac: AbortController;
-    spec?: SpeculativeRun;
-    group?: TurnGroup;
-    latency?: TurnLatency;
-    commitAt?: number;
-    onFirstContent?: () => void;
-    models?: string[];
-    extraMessages?: Msg[];
-  }): Promise<{
+  /** The stream, until it has been quiet for LLM_STALL_MS: then `stop` closes the request and this throws. */
+  async *#untilStall<T>(stream: AsyncIterable<T>, stop: AbortController): AsyncIterable<T> {
+    const it = stream[Symbol.asyncIterator]();
+    try {
+      for (;;) {
+        const next = it.next();
+        next.catch(() => {}); // a late failure of a request we gave up
+        let timer: unknown;
+        const quiet = new Promise<null>((resolve) => { timer = this.#setTimer(() => resolve(null), LLM_STALL_MS); });
+        let r: IteratorResult<T> | null;
+        try { r = await Promise.race([next, quiet]); } finally { this.#clearTimer(timer); }
+        if (r === null) throw new Error('llm stalled');
+        if (r.done) return;
+        yield r.value;
+      }
+    } finally {
+      stop.abort();
+      void it.return?.().catch(() => {}); // not awaited: a stalled stream may never answer
+    }
+  }
+
+  async #runLlmTurn(o: LlmRun): Promise<{
     turn: Turn | null;
     error: Error | null;
     partsQueued: number;
@@ -1503,10 +1557,10 @@ export class CallSession {
       }
 
       partsQueued++;
-      if (o.spec && !o.spec.committed) {
+      if (o.spec) {
         if (o.spec.firstPartAt === null) o.spec.firstPartAt = this.#clock.now();
         o.spec.parts.push(guardRes.part);
-        return;
+        if (!o.spec.committed) return;
       }
 
       if (o.latency && o.commitAt !== undefined && o.latency.first_part === null) {
@@ -1551,6 +1605,8 @@ export class CallSession {
     let didHedge = false;
     let firstPartAt: number | null = null;
     const reqStartedAt = this.#clock.now();
+    const attempt = new AbortController(); // stops this request only; `o.ac` stops the turn
+    const reqSignal = AbortSignal.any([o.ac.signal, attempt.signal]);
 
     type HedgeAttempt = {
       idx: number;
@@ -1566,7 +1622,7 @@ export class CallSession {
         const raced = hedged({
           models: models.slice(0, 2),
           delayMs: this.#hedgeTracker.delayMs(),
-          signal: o.ac.signal,
+          signal: reqSignal,
           clock: this.#clock,
           isFirstPart: (x) => x.firstPart,
           onHedge: () => {
@@ -1625,7 +1681,7 @@ export class CallSession {
           },
         });
 
-        for await (const item of raced) {
+        for await (const item of this.#untilStall(raced, attempt)) {
           if (o.ac.signal.aborted || o.seq !== this.#turnSeq || this.#finished) break;
           if (o.latency && o.commitAt !== undefined && o.latency.llm_first_token === null) {
             o.latency.llm_first_token = this.#clock.now() - o.commitAt;
@@ -1641,7 +1697,7 @@ export class CallSession {
           messages,
           schema: narrowed.json,
           maxTokens: 1024,
-          signal: o.ac.signal,
+          signal: reqSignal,
           cost: { purpose: 'voice_turn', tenantId: this.#info.tenantId, callId: this.#info.callId ?? undefined, agentId: this.#brain.agentId },
           onUsage: (u) => {
             usage = { in: u.in, cached_in: u.cached_in, out: u.out };
@@ -1657,7 +1713,7 @@ export class CallSession {
           },
         });
 
-        for await (const delta of stream) {
+        for await (const delta of this.#untilStall(stream, attempt)) {
           if (o.ac.signal.aborted || o.seq !== this.#turnSeq || this.#finished) break;
           if (o.spec && o.spec.firstTokenAt === null) o.spec.firstTokenAt = this.#clock.now();
           if (o.latency && o.commitAt !== undefined && o.latency.llm_first_token === null) {
@@ -1751,6 +1807,7 @@ export class CallSession {
       return;
     }
 
+    const nodeBefore = this.#currentNode(); // the step this reply was written for; the new fields may finish it
     const accepted = acceptFields(
       this.#brain.spec,
       turn.fields,
@@ -1760,6 +1817,7 @@ export class CallSession {
       this.#fields,
     ).fields;
     Object.assign(this.#fields, accepted);
+    if (Object.keys(accepted).length > 0) this.#sink.fields?.({ ...this.#fields });
     const parsedCb = parseCallbackFields(this.#fields, this.#info.tz);
     if (parsedCb) this.#callbackAt = parsedCb;
 
@@ -1773,7 +1831,6 @@ export class CallSession {
       this.#pendingUpsetHold = true;
     }
 
-    const nodeBefore = this.#currentNode();
     if (nodeBefore && !upsetTurn) {
       for (const f of nodeBefore.collects) {
         if (!Object.hasOwn(this.#fields, f)) this.#asks[f] = (this.#asks[f] ?? 0) + 1;
@@ -1875,7 +1932,7 @@ export class CallSession {
     const nextNode = this.#currentNode();
     this.#detector.setNode(nextNode?.answer_kind ?? 'free');
 
-    if (turn.end_call && !keypadTriggered) {
+    if (turn.end_call && !keypadTriggered && !c.group.interrupted) { // talked over the goodbye: they have more to say
       this.#ending = true;
       this.#endedBy = 'agent';
       this.#saidGoodbye = true;
@@ -1891,9 +1948,8 @@ export class CallSession {
         this.#armSilenceTimer();
       }
     };
-    if (!this.#hasPendingForGroup(c.group.id)) {
-      this.#finishTurnGroup(c.group);
-    }
+    if (c.group.ended) c.group.onGroupComplete(); // interrupted while the model was still writing
+    else if (!this.#hasPendingForGroup(c.group.id)) this.#finishTurnGroup(c.group);
   }
 
   async #runToolCall(
@@ -2155,9 +2211,11 @@ export class CallSession {
     this.#endedBy = 'agent';
     this.#saidGoodbye = true;
     this.#interruptible = false;
-    if (this.#speaking) this.#interrupt(true);
+    this.#dropGroups();
 
-    await this.#writeDncImmediate();
+    let timer: unknown;
+    await Promise.race([this.#writeDncImmediate(), new Promise<void>((resolve) => { timer = this.#setTimer(resolve, DNC_WRITE_MS); })]);
+    this.#clearTimer(timer);
     await this.#endWithLines(['dnc'], 'dnc', false);
   }
 
@@ -2204,7 +2262,7 @@ export class CallSession {
     this.#inflight?.ac.abort();
     this.#inflight = null;
     this.#turnSeq++;
-    if (this.#speaking) this.#interrupt(true);
+    this.#dropGroups();
 
     this.#interruptible = interruptible;
     this.#setState('ending', this.#currentNode()?.id ?? null);
@@ -2328,6 +2386,10 @@ export class CallSession {
 
   #onSilence(): void {
     if (this.#speaking || this.#inflight || this.#ending || this.#finished || this.#state === 'transferring') return;
+    if (this.#clock.now() - this.#lastSoundAt < RECENT_SOUND_MS) { // talking right now, and the words are still on their way
+      this.#silenceTimer = this.#setTimer(() => this.#onSilence(), RECENT_SOUND_MS);
+      return;
+    }
     if (this.#silenceStrikes++ === 0) {
       const text = this.#resolveLineText('still_there', this.#language);
       const group = this.#startTurnGroup({
@@ -2378,7 +2440,6 @@ export class CallSession {
       pendingSynths: 0,
     };
     this.#turnGroups.set(id, g);
-    this.#activeGroupId = id;
     return g;
   }
 
@@ -2408,7 +2469,7 @@ export class CallSession {
         started_ms: group.startedMs,
       });
     }
-    if (this.#activeGroupId === group.id && !this.#hasPendingForGroup(group.id) && this.#outQueue.length === 0 && this.#inFlightCks.length === 0) {
+    if (this.#outQueue.length === 0 && this.#inFlightCks.length === 0) {
       this.#speaking = false;
       this.#currentSpokenText = '';
       this.#playStartedAt = null;
@@ -2418,11 +2479,11 @@ export class CallSession {
     if (this.#heldSpeech && !this.#speaking && !this.#ending && !this.#finished && this.#state !== 'transferring') {
       const held = this.#heldSpeech;
       this.#heldSpeech = null;
-      void this.#handleCommit(held);
+      this.#run(this.#handleCommit(held));
     } else if (this.#pendingKeypadTurn && !this.#speaking && !this.#inflight && !this.#ending && !this.#finished && this.#state !== 'transferring') {
       const kpPrompt = this.#pendingKeypadTurn;
       this.#pendingKeypadTurn = null;
-      void this.#startCommittedTurn(kpPrompt, 'okay');
+      this.#run(this.#startCommittedTurn(kpPrompt, 'okay'));
     }
   }
 
@@ -2447,111 +2508,91 @@ export class CallSession {
     this.#ttsQueue = this.#ttsQueue.then(async () => {
       try {
         if (signal.aborted || this.#finished || group.ended) return;
-        let audioStream: AsyncIterable<Buffer> | null = null;
-        try {
-          if ('line' in part) {
-            audioStream = this.#speaker.line(this.#brain, part.line, lang, this.#lineVars(), this.#manners.slow);
-          } else if ('fact' in part) {
-            const f = factNo(this.#brain, part.fact);
-            audioStream = f && this.#speed.readyAnswers
-              ? this.#speaker.fact(this.#brain, f.id, lang, this.#manners.slow)
-              : null;
-            if (!audioStream) {
-              const spoken = f ? (f.spoken[lang]?.trim() || f.content) : '';
-              audioStream = this.#speaker.text(this.#brain.spec, spoken, lang, signal, this.#manners.slow);
-            }
-          } else {
-            audioStream = this.#speaker.text(this.#brain.spec, part.text, lang, signal, this.#manners.slow);
-          }
-        } catch (err) {
-          if (signal.aborted || this.#finished) return;
-          await this.#fail(err instanceof Error ? err : new Error(String(err)));
-          return;
-        }
+        const open = (): AsyncIterable<Buffer> => {
+          if ('line' in part) return this.#speaker.line(this.#brain, part.line, lang, this.#lineVars(), this.#manners.slow);
+          if ('text' in part) return this.#speaker.text(this.#brain.spec, part.text, lang, signal, this.#manners.slow);
+          const f = factNo(this.#brain, part.fact);
+          const ready = f && this.#speed.readyAnswers ? this.#speaker.fact(this.#brain, f.id, lang, this.#manners.slow) : null;
+          return ready ?? this.#speaker.text(this.#brain.spec, f ? (f.spoken[lang]?.trim() || f.content) : '', lang, signal, this.#manners.slow);
+        };
 
-        const chunks: Buffer[] = [];
-        let gotFirstByte = false;
-        try {
-          for await (const buf of audioStream) {
-            if (signal.aborted || this.#finished || group.ended) return;
-            if (!gotFirstByte) {
-              gotFirstByte = true;
-              if (latency && commitAt !== undefined && latency.tts_first_byte === null) {
-                latency.tts_first_byte = this.#clock.now() - synthStart;
-              }
-            }
-            chunks.push(buf);
-          }
-        } catch (err) {
-          if (signal.aborted || this.#finished) return;
-          await this.#fail(err instanceof Error ? err : new Error(String(err)));
-          return;
-        }
-
-        if (signal.aborted || this.#finished || group.ended) return;
-        const fullPcm = Buffer.concat(chunks);
-        const chunked = createChunker();
-        const outChunks = [...chunked.push(fullPcm), ...chunked.flush()];
-        const totalMs = outChunks.reduce((s, b) => s + pcmMs(b), 0);
-
-        if (outChunks.length === 0) {
-          onDone?.();
-          return;
-        }
-
-        if (spokenText) {
-          this.#currentSpokenText = this.#currentSpokenText ? `${this.#currentSpokenText} ${spokenText}` : spokenText;
-        }
-        if (latency && commitAt !== undefined) {
-          const dt = this.#clock.now() - commitAt;
-          if (latency.first_content_sent === null) latency.first_content_sent = dt;
-          if (latency.first_audio_sent === null) latency.first_audio_sent = dt;
-        }
-
-        if (this.#state !== 'opening' && this.#state !== 'ending' && this.#state !== 'transferring') {
-          this.#minBargeWords = this.#brain.spec.turn_taking.bargein_min_words;
-          this.#setState('speaking', this.#currentNode()?.id ?? null);
-        }
-
+        // The first words go out while the rest of the sentence is still being made: waiting for all of it was dead air.
+        const length: PartLength = { ms: (spokenText?.length ?? 0) * MS_PER_CHAR };
         let accMs = 0;
         let sinceCkMs = 0;
-        for (let i = 0; i < outChunks.length; i++) {
-          const pcm = outChunks[i]!;
+        let held: Buffer[] | null = []; // null once the part has started to play
+        const checkpoint = (isPartEnd: boolean) => {
+          this.#outQueue.push({ type: 'checkpoint', name: `c${++this.#ckptSeq}`, itemId, text: spokenText, isPartEnd, turnGroupId: groupId, heardMs: accMs, onComplete: isPartEnd ? onDone : undefined });
+        };
+        const emit = (pcm: Buffer) => {
+          if (sinceCkMs >= PACING_CHECKPOINT_MS) { // before the next chunk, so the last one of a part has only its own
+            sinceCkMs = 0;
+            checkpoint(false);
+          }
           const ms = pcmMs(pcm);
           accMs += ms;
           sinceCkMs += ms;
-          this.#outQueue.push({ type: 'chunk', pcm, ms, itemId, text: spokenText, itemTotalMs: totalMs, turnGroupId: groupId });
+          this.#outQueue.push({ type: 'chunk', pcm, ms, itemId, text: spokenText, length, turnGroupId: groupId });
+        };
+        const start = () => {
+          if (!held) return;
+          const first = held;
+          held = null;
+          if (spokenText) {
+            this.#currentSpokenText = this.#currentSpokenText ? `${this.#currentSpokenText} ${spokenText}` : spokenText;
+          }
+          if (latency && commitAt !== undefined) {
+            const dt = this.#clock.now() - commitAt;
+            if (latency.first_content_sent === null) latency.first_content_sent = dt;
+            if (latency.first_audio_sent === null) latency.first_audio_sent = dt;
+          }
+          if (this.#state !== 'opening' && this.#state !== 'ending' && this.#state !== 'transferring') {
+            this.#minBargeWords = this.#brain.spec.turn_taking.bargein_min_words;
+            this.#setState('speaking', this.#currentNode()?.id ?? null);
+          }
+          for (const pcm of first) emit(pcm);
+        };
 
-          const isLast = i === outChunks.length - 1;
-          if (!isLast && sinceCkMs >= PACING_CHECKPOINT_MS) {
-            sinceCkMs = 0;
-            this.#outQueue.push({
-              type: 'checkpoint',
-              name: `c${++this.#ckptSeq}`,
-              itemId,
-              text: spokenText,
-              isPartEnd: false,
-              turnGroupId: groupId,
-              endMs: 0,
-              partConfirmedEndMs: accMs,
-              partTotalMs: totalMs,
-            });
+        for (let attempt = 1; ; attempt++) {
+          const chunker = createChunker();
+          const take = (chunks: Buffer[]) => {
+            if (chunks.length === 0) return;
+            if (held) held.push(...chunks);
+            else for (const pcm of chunks) emit(pcm);
+            if (held && held.reduce((n, b) => n + pcmMs(b), 0) >= START_MS) start();
+            if (!held) this.#drainOutQueue();
+          };
+          try {
+            for await (const buf of open()) {
+              if (signal.aborted || this.#finished || group.ended) return;
+              if (latency && commitAt !== undefined && latency.tts_first_byte === null) {
+                latency.tts_first_byte = this.#clock.now() - synthStart;
+              }
+              take(chunker.push(buf));
+            }
+            if (signal.aborted || this.#finished || group.ended) return;
+            take(chunker.flush());
+            break;
+          } catch (err) {
+            if (signal.aborted || this.#finished || group.ended) return;
+            // The voice broke off in the middle of a sentence. A person would start the sentence again, so do we, once.
+            if (attempt === 1 && (accMs > 0 || held?.length)) {
+              log.warn({ callId: this.#info.callId, err: String(err) }, 'tts_broke_off');
+              if (held) held = [];
+              continue;
+            }
+            await this.#fail(err instanceof Error ? err : new Error(String(err)));
+            return;
           }
         }
 
-        this.#outQueue.push({
-          type: 'checkpoint',
-          name: `c${++this.#ckptSeq}`,
-          itemId,
-          text: spokenText,
-          isPartEnd: true,
-          turnGroupId: groupId,
-          endMs: 0,
-          partConfirmedEndMs: totalMs,
-          partTotalMs: totalMs,
-          onComplete: onDone,
-        });
-
+        start();
+        if (accMs === 0) {
+          onDone?.();
+          return;
+        }
+        length.ms = accMs;
+        checkpoint(true);
         this.#drainOutQueue();
       } finally {
         group.pendingSynths = Math.max(0, group.pendingSynths - 1);
@@ -2575,12 +2616,13 @@ export class CallSession {
           this.#activeItem = {
             itemId: head.itemId,
             text: head.text,
-            totalMs: head.itemTotalMs,
+            length: head.length,
             sentMs: 0,
             confirmedMs: 0,
             turnGroupId: head.turnGroupId,
           };
         }
+        this.#activeGroupId = head.turnGroupId;
         this.#activeItem.sentMs += head.ms;
         this.#queuedMs += head.ms;
         this.#totalSentMs += head.ms;
@@ -2612,7 +2654,7 @@ export class CallSession {
           isPartEnd: head.isPartEnd,
           turnGroupId: head.turnGroupId,
           sentMsAtCheckpoint: sentMsAtCk,
-          partTotalMs: head.partTotalMs,
+          heardMs: head.heardMs,
           graceTimer,
           onComplete: head.onComplete,
         });
@@ -2668,7 +2710,7 @@ export class CallSession {
       const active = this.#activeItem;
       if (active && active.turnGroupId === group.id && active.text) {
         const heardMs = active.confirmedMs + heardUnconfirmedMs;
-        const ratio = heardMs / Math.max(active.totalMs, active.sentMs, 1);
+        const ratio = heardMs / Math.max(active.length.ms, active.sentMs, 1);
         prefix = proportionalWordCut(active.text, ratio);
       }
       const heardFull = [...group.heardParts, prefix].filter(Boolean).join(' ').trim();
@@ -2701,7 +2743,26 @@ export class CallSession {
       }, FALSE_BARGE_IN_MS);
     }
     if (!this.#ending && !this.#finished) {
+      for (const g of this.#turnGroups.values()) { // a group that was waiting behind the one we cut has nothing left to play
+        if (!g.ended && !g.expectingMore && !suppressMetrics) { g.interrupted = true; this.#finishTurnGroup(g); }
+      }
       this.#setState('listening', this.#currentNode()?.id ?? null);
+      this.#armSilenceTimer();
+    }
+  }
+
+  /** Before our own last words: nothing older may still play, or hang up when it ends. */
+  #dropGroups(): void {
+    if (this.#speaking) this.#interrupt(true);
+    this.#ttsAc?.abort();
+    this.#ttsAc = null;
+    this.#outQueue.length = 0;
+    for (const g of this.#turnGroups.values()) {
+      if (g.ended) continue;
+      g.onGroupComplete = undefined;
+      g.interrupted = true;
+      if (g.heardParts.length > 0) this.#finishTurnGroup(g);
+      else g.ended = true;
     }
   }
 

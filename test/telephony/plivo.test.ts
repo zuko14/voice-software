@@ -160,3 +160,17 @@ test('plivo REST: placeCall sends urls, time_limit, amd; handles ProviderBusy, t
   await plivoClient.hangUp(accountId, created!.call_uuid);
   await plivoClient.hangUp(accountId, 'nonexistent-uuid'); // 404 is fine
 });
+
+test('placeCall: an answer that does not prove the call was refused counts as maybe placed, so nobody is dialled twice', async () => {
+  const o = { from: '+911400000001', to: '+919876543210', callId: randomUUID(), ringSec: 30, maxSec: 300, mayTransfer: false, amd: false };
+  const via = (fetchFn: unknown) => createPlivo(deps, { fetchFn: fetchFn as typeof fetch }).placeCall(accountId, o);
+  const busy = (maybePlaced: boolean) => (err: unknown) => err instanceof ProviderBusy && err.maybePlaced === maybePlaced;
+  const refused = (code: string) => async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code } }); };
+
+  await assert.rejects(via(async () => new Response('bad gateway', { status: 502 })), busy(true));
+  await assert.rejects(via(refused('ECONNRESET')), busy(true));
+  await assert.rejects(via(async () => new Response('not json', { status: 201 })), busy(true));
+  await assert.rejects(via(async () => new Response('{}', { status: 201 })), busy(true));
+  // The request never left: safe to dial again.
+  for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']) await assert.rejects(via(refused(code)), busy(false));
+});

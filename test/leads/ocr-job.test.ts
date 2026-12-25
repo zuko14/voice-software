@@ -397,3 +397,27 @@ test('photo with no phone numbers records a clear message and evaluateOcrFolder 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a batch of several photos ends when one of them is empty or unreadable, and two finishing together agree on it', async () => {
+  const db = await makeDb();
+  const s = await seedTenant(db, { leads: 0 });
+  const photo = await makeTestPhoto();
+  const row = (n: string) => ({ raw_text: `A ${n}`, phone_digits: n, name: 'A', notes: '', bbox: { x: 0.05, y: 0.1, w: 0.8, h: 0.04 } });
+  const run = async (plan: Array<'rows' | 'empty' | 'missing'>) => {
+    const deps = fakeDeps({ db });
+    const paths = plan.map((_, i) => `${s.tenantId}/${randomUUID()}-${i}.jpg`);
+    const id = await createPhotoBatch(db, s.tenantId, paths);
+    for (const [i, p] of paths.entries()) {
+      if (plan[i] !== 'missing') await deps.storage.put('lead-uploads', p, photo, 'image/jpeg');
+      const rows = plan[i] === 'rows' ? [row('9876543211')] : [];
+      if (plan[i] !== 'missing') deps.fake.llm.replies.push({ rows }, { rows });
+      await runOcrJob(deps, s.tenantId, id, p);
+    }
+    return (await db.query<{ status: string; error: string | null }>(`select status, error from lead_batches where id = $1`, [id]))[0]!;
+  };
+  assert.notEqual((await run(['rows', 'empty'])).status, 'processing');
+  const mixed = await run(['missing', 'rows']);
+  assert.ok(['ready', 'needs_review'].includes(mixed.status), mixed.status);
+  assert.match(mixed.error ?? '', /could not find/i, 'the photo that failed is still named');
+  assert.equal((await run(['missing', 'missing'])).status, 'failed');
+});

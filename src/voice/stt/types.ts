@@ -27,6 +27,7 @@ export type OpenStt = (o: {
   url?: string;
 }) => SttStream;
 
+export const HANDSHAKE_MS = 3000; // a caller is talking to nobody until the socket opens
 const BYTES_PER_SECOND = 16_000; // 8 kHz * 16-bit mono
 const MAX_PENDING_BYTES = BYTES_PER_SECOND * 2; // 2 s pre-open cap
 const KEEP_ALIVE_MS = 4000; // matches prototype src/stt.js
@@ -50,7 +51,7 @@ export function openDeepgramSocket(o: {
   onMessage(msg: Record<string, unknown>): void;
   onSetLanguage(l: Lang | 'auto'): void;
 }): SttStream {
-  const ws = new WebSocket(o.url, { headers: { Authorization: `Token ${o.apiKey}` } });
+  const ws = new WebSocket(o.url, { headers: { Authorization: `Token ${o.apiKey}` }, handshakeTimeout: HANDSHAKE_MS });
   const pending: Buffer[] = [];
   let pendingBytes = 0;
   let bytesSent = 0;

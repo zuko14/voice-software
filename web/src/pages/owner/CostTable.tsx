@@ -91,6 +91,9 @@ export function formatRupees2(paise: number): string {
   return `${sign}₹${rupees.toLocaleString(IN, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+/** A percentage with a true minus, like the money beside it. */
+export const formatPct = (n: number): string => `${n}%`.replace('-', '−');
+
 export function formatUsd(usdMicros: number | null | undefined): string | null {
   if (usdMicros === null || usdMicros === undefined) return null;
   const usd = usdMicros / 1_000_000;
@@ -158,7 +161,7 @@ export function CostAmount({
 }) {
   const usd = formatUsd(usdMicros);
   return (
-    <span className="row" style={{ gap: 6, justifyContent: 'flex-start' }}>
+    <span className="row" style={{ gap: 6 }}>
       <span className="nums">
         {estimated ? '≈ ' : ''}
         {formatRupees2(paise)}
@@ -199,12 +202,12 @@ export function CostTable<R>({
     setExpandedKeys((prev) => ({ ...prev, [k]: !prev[k] }));
 
   return (
-    <table className="table">
+    <div className="table-wrap"><table className="table">
       <caption className="small quiet" style={{ textAlign: 'left' }}>{caption}</caption>
       <thead>
         <tr>
           {columns.map((c) => (
-            <th key={c.key} scope="col">{c.header}</th>
+            <th key={c.key} scope="col" className={c.numeric ? 'num' : undefined}>{c.header}</th>
           ))}
         </tr>
       </thead>
@@ -217,7 +220,7 @@ export function CostTable<R>({
             <Fragment key={key}>
               <tr>
                 {columns.map((c) => (
-                  <td key={c.key} data-label={c.header} className={c.numeric ? 'nums' : ''}>
+                  <td key={c.key} data-label={c.header} className={c.numeric ? 'num nums' : ''}>
                     {c.cell(r, () => toggle(key), expanded)}
                   </td>
                 ))}
@@ -231,6 +234,6 @@ export function CostTable<R>({
           );
         })}
       </tbody>
-    </table>
+    </table></div>
   );
 }

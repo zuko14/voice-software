@@ -56,9 +56,10 @@ export async function cancelBookingTool(
      left join public.calls ca on ca.tenant_id = a.tenant_id and ca.id = a.call_id
      where a.tenant_id = $1
        and a.status in ('held', 'confirmed')
+       and a.starts_at > $3::timestamptz
        and (l.phone_e164 = $2 or ca.customer_phone = $2)
      order by a.starts_at asc`,
-    [c.tenantId, callerPhone],
+    [c.tenantId, callerPhone, c.deps.now()],
   );
 
   if (rows.length === 0) {

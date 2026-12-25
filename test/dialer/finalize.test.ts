@@ -336,3 +336,24 @@ test('finalizeCall detects team_callback from agent turn text (null parts), requ
   assert.equal(data.call_id, callId);
   assert.equal(data.intent, 'request_human');
 });
+
+test('an error after the summary is saved undoes it, so the next try still makes the tasks and tells the CRM', async () => {
+  const s = await seedTenant(db, { leads: 1 });
+  const { verId } = await setupAgent(s);
+  const id = randomUUID();
+  await db.query(
+    `insert into calls (id, tenant_id, direction, lead_id, agent_id, agent_version_id, phone_number_id, telephony_account_id, mission, customer_phone, status, outcome, duration_sec, answered_at, ended_at)
+     values ($1, $2, 'inbound', $3, $4, $5, $6, $7, 'invite_visit', '+919811110000', 'completed', 'request_human', 2, now(), now())`,
+    [id, s.tenantId, s.leadIds[0], s.agentId, verId, s.numberId, s.accountId]);
+  let broken = true;
+  const wrap = (d: Db): Db => ({
+    query: (async (q: string, p?: unknown[]) => { if (broken && /into public\.tasks/.test(q)) throw new Error('connection lost'); return d.query(q, p); }) as Db['query'],
+    tx: (fn) => d.tx((x) => fn(wrap(x))),
+  });
+  const deps = fakeDeps({ db: wrap(db) });
+  await assert.rejects(finalizeCall(deps, id), /connection lost/);
+  broken = false;
+  await finalizeCall(deps, id);
+  const tasks = await db.query<{ kind: string }>(`select kind from tasks where call_id = $1`, [id]);
+  assert.deepEqual(tasks.map((t) => t.kind), ['hot_lead']);
+});

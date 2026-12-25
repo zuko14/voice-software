@@ -136,8 +136,8 @@ export async function fetchMetaFields(
   pageAccessToken: string,
   fetchFn: MetaFetchFn = safeFetch,
 ): Promise<Record<string, string>> {
-  const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(leadgenId)}?fields=field_data,created_time&access_token=${encodeURIComponent(pageAccessToken)}`;
-  const res = await fetchFn(url, { timeoutMs: 5_000 });
+  const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(leadgenId)}?fields=field_data,created_time`;
+  const res = await fetchFn(url, { timeoutMs: 5_000, followRedirects: false, headers: { authorization: `Bearer ${pageAccessToken}` } }); // a token in a URL ends up in logs
   if (res.status < 200 || res.status >= 300) {
     throw new AppError('provider_error', 'Could not fetch lead answers from Meta');
   }

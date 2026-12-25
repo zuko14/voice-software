@@ -35,7 +35,7 @@ function AddJob({ s }: { s: Studio }) {
     onSuccess: (r) => { setQuestions(r.questions); if (r.mission) { s.edit((sp) => apply(sp, r)); setText(''); } },
   });
   return (
-    <form className="pane stack" style={{ padding: 16 }} onSubmit={(e) => { e.preventDefault(); if (text.trim().length >= 5) m.mutate(); }}>
+    <form className="pane stack" style={{ padding: 'var(--pad)' }} onSubmit={(e) => { e.preventDefault(); if (text.trim().length >= 5) m.mutate(); }}>
       <h2>{w.jobs.add}</h2>
       <LangField area lang="en-IN" label={w.jobs.describe} help={w.jobs.describeHelp} value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} />
       <ErrorLine error={m.error} />
@@ -51,7 +51,7 @@ function Job({ s, m, i }: { s: Studio; m: Mission; i: number }) {
   const set = (f: (x: Mission, all: Mission[]) => void) => s.edit((sp) => f(sp.missions[i]!, sp.missions));
   const opening = spec.lines[m.opening]?.text[lang];
   return (
-    <section className="pane stack" style={{ padding: 16 }} data-path={`missions[${i}]`} tabIndex={-1} aria-labelledby={`job-${m.id}`}>
+    <section className="pane stack" style={{ padding: 'var(--pad)' }} data-path={`missions[${i}]`} tabIndex={-1} aria-labelledby={`job-${m.id}`}>
       <h2 id={`job-${m.id}`}>{m.label}</h2>
       <EditField label={w.jobs.name} value={m.label} maxLength={60} onCommit={(v) => set((x) => { x.label = v.trim(); })} />
       <EditField area label={w.jobs.goal} value={m.objective} maxLength={600} onCommit={(v) => set((x) => { x.objective = v.trim(); })} />

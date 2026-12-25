@@ -23,7 +23,7 @@ function pct(rate: number | null): string {
 }
 
 const COLUMNS: Column<HealthRow>[] = [
-  { key: 'number', header: s.settings.numbers.number, numeric: true, cell: (r) => formatPhone(r.e164) },
+  { key: 'number', header: s.settings.numbers.number, cell: (r) => formatPhone(r.e164) },
   {
     key: 'status',
     header: s.settings.numbers.status,
@@ -64,7 +64,7 @@ export function NumbersSettings() {
 
       <QueryState q={q}>
         {(data) => (
-          <div className="pane" style={{ padding: 16 }}>
+          <div className="pane" style={{ padding: 'var(--pad)' }}>
             <Table
               caption={s.settings.numbers.caption}
               columns={COLUMNS}

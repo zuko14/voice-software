@@ -10,9 +10,30 @@ import { pollCommands } from './commands.ts';
 import { buildVoiceServer, checkPublicReachable } from './server.ts';
 
 const HEARTBEAT_MS = 5000;
+const REPLAY_MS = 60_000;
 const DRAIN_TIMEOUT_MS = 270_000;
 
+/** Running calls finish first (up to 270 s). Heartbeats and supervisor commands go on until then: without a heartbeat the reaper hangs up on live callers after 30 s. */
+export async function shutdown(o: {
+  srv: { drain(ms: number): Promise<void>; close(): Promise<void> };
+  heartbeat: ReturnType<typeof setInterval>;
+  commands: AbortController;
+  poller: Promise<void>;
+  costs: { stop(): Promise<unknown> };
+  db: { close(): Promise<unknown> };
+}): Promise<void> {
+  await o.srv.drain(DRAIN_TIMEOUT_MS);
+  clearInterval(o.heartbeat);
+  o.commands.abort();
+  await o.poller;
+  await o.srv.close();
+  await o.costs.stop();
+  await o.db.close();
+}
+
 async function main(): Promise<void> {
+  // One call's forgotten promise must not end the other calls of this process.
+  process.on('unhandledRejection', (e) => log.error({ err: String(e) }, 'voice_unhandled_rejection'));
   const env = loadEnv();
   log.level = env.LOG_LEVEL;
   const db = connect(env.DATABASE_URL, { max: 10 });
@@ -46,6 +67,10 @@ async function main(): Promise<void> {
   const hbTimer = setInterval(hb, HEARTBEAT_MS);
   hbTimer.unref();
 
+  const replay = () => srv.replay().catch((e) => log.warn({ err: String(e) }, 'kept_replay_failed'));
+  void replay();
+  setInterval(replay, REPLAY_MS).unref();
+
   const cmdAc = new AbortController();
   const cmdPoller = pollCommands(deps, srv.workerId, srv.registry, cmdAc.signal);
 
@@ -55,14 +80,7 @@ async function main(): Promise<void> {
       if (stopping) return;
       stopping = true;
       log.info({ signal: sig, active: srv.registry.size }, 'voice_draining');
-      clearInterval(hbTimer);
-      cmdAc.abort();
-      void srv
-        .drain(DRAIN_TIMEOUT_MS)
-        .then(() => cmdPoller)
-        .then(() => srv.close())
-        .then(() => costs.stop())
-        .then(() => db.close())
+      void shutdown({ srv, heartbeat: hbTimer, commands: cmdAc, poller: cmdPoller, costs, db })
         .catch((e) => log.error({ err: String(e) }, 'voice_shutdown_failed'))
         .finally(() => process.exit(0));
     });

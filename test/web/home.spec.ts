@@ -449,7 +449,7 @@ test('What needs you shows all 7 kinds most urgent first with buttons, and filte
   expect(f.bad).toEqual([]);
 });
 
-test('Home shows full-size credits bar, running campaigns & live calls, 3 week-over-week sentences, and checklist for new clients without charts', async ({ page }) => {
+test('Home shows full-size credits bar, running campaigns & live calls, 3 week-over-week sentences, and checklist for new clients without charts; the only drawing is the day line, which is also said in words', async ({ page }) => {
   const f = createFake();
   await openAs(page, f, 'admin');
 
@@ -468,7 +468,9 @@ test('Home shows full-size credits bar, running campaigns & live calls, 3 week-o
   await expect(compare.getByText(/170 people were reached and 120 talked/i)).toBeVisible();
   await expect(compare.getByText(/28 booked/i)).toBeVisible();
   await expect(compare.getByText(/12 credits per booking/i)).toBeVisible();
-  await expect(page.locator('svg')).toHaveCount(0);
+  await expect(page.locator('#content svg')).toHaveCount(1);
+  await expect(page.locator('.dayline-plot svg')).toHaveCount(1);
+  await expect(page.getByText(/Calls today by hour\..*10 am: 40 called/)).toHaveCount(1);
 
   // New client sees the first-run checklist instead of empty week-over-week or charts
   const newPage = await page.context().newPage();
@@ -489,7 +491,7 @@ test('Home shows full-size credits bar, running campaigns & live calls, 3 week-o
   await expect(newPage.getByRole('region', { name: 'Get started' })).toBeVisible();
   await expect(newPage.getByRole('link', { name: /Create your agent/i })).toBeVisible();
   await expect(newPage.getByRole('region', { name: 'This week against last week' })).toHaveCount(0);
-  await expect(newPage.locator('svg')).toHaveCount(0);
+  await expect(newPage.locator('#content svg')).toHaveCount(0);
 });
 
 test('charts load only on Reports, every chart has a screen-reader table behind it, and CSV exports', async ({ page }) => {

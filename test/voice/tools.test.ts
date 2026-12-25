@@ -298,6 +298,14 @@ test('lookup_record, cancel_booking, create_ticket, and switch_mission obey scop
   const [stillConfirmed] = await db.query<{ status: string }>(`select status from appointments where id = $1`, [otherAppt!.id]);
   assert.equal(stillConfirmed?.status, 'confirmed');
 
+  // a visit that already happened is not a booking to cancel: the one left is found without asking which
+  const [past] = await db.query<{ id: string }>(
+    `insert into appointments (tenant_id, calendar_id, lead_id, starts_at, party_size, status)
+     values ($1, $2, $3, '2026-12-10T11:30:00Z', 1, 'confirmed') returning id`,
+    [env.tenantId, calId, env.leadIds[0]],
+  );
+  assert.equal((await runTool({ name: 'cancel_booking', args: { booking: past!.id } }, ctx)).ok, false);
+
   // cancel_booking cancels caller's own appointment
   const cancelOwn = await runTool({ name: 'cancel_booking', args: { booking: ownAppt!.id } }, ctx);
   assert.equal(cancelOwn.ok, true);

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { after, before, test } from 'node:test';
 import { getTemplate } from '../../src/agents/templates/index.ts';
@@ -8,6 +11,7 @@ import { encrypt } from '../../src/lib/crypto.ts';
 import { createLog, type log } from '../../src/lib/log.ts';
 import type { Telephony } from '../../src/telephony/plivo.ts';
 import { signStream } from '../../src/telephony/stream-token.ts';
+import { replayKept, saveOrKeep, type CallRecord } from '../../src/voice/keep.ts';
 import { buildVoiceServer, checkPublicReachable } from '../../src/voice/server.ts';
 import { CallRegistry } from '../../src/voice/registry.ts';
 import { FakePlivo } from '../helpers/fake-plivo.ts';
@@ -71,6 +75,7 @@ function makeTestVoice(over?: {
     registry,
     workerId: `voice-test-${randomUUID().slice(0, 6)}`,
     hangupGraceMs: over?.hangupGraceMs ?? 50,
+    resumeWaitMs: 20,
     ttsFetch,
     logger: over?.logger,
     openStt: (() => ({
@@ -377,6 +382,221 @@ test('/readyz 503 when full or draining; full instance plays lines_busy; 3s hang
     assert.ok(!allLogs.includes(c1.phone));
     assert.ok(!allLogs.includes(c2.phone));
   } finally {
+    await srv.close();
+  }
+});
+
+test('a campaign call that meets a full instance hears lines_busy and its lead goes back to the campaign', async () => {
+  const campId = randomUUID(), leadId = randomUUID(), clId = randomUUID();
+  await db.query(`insert into leads (id, tenant_id, name, phone_e164) values ($1, $2, 'Asha', '+919876500011')`, [leadId, seeded.tenantId]);
+  await db.query(`insert into campaigns (id, tenant_id, name, mission, purpose, agent_id, phone_number_id, status) values ($1, $2, 'Busy', 'invite_visit', 'promotional', $3, $4, 'running')`, [campId, seeded.tenantId, seeded.agentId, seeded.numberId]);
+  const { srv, registry, deps: d } = makeTestVoice();
+  registry.draining = true;
+  const addr = await srv.listen();
+  try {
+    const c = await insertCall({ status: 'ringing' });
+    await db.query(`insert into campaign_leads (id, tenant_id, campaign_id, lead_id, state, attempts, last_call_id) values ($1, $2, $3, $4, 'dialing', 1, $5)`, [clId, seeded.tenantId, campId, leadId, c.id]);
+    await db.query(`update calls set campaign_id = $1, campaign_lead_id = $2, lead_id = $3 where id = $4`, [campId, clId, leadId, c.id]);
+    const s = await plivo.connectStream(`${addr.replace(/^http/, 'ws')}/media/${signStream(d.env.STREAM_SIGNING_KEY, c.id, d.now())}`, { callId: c.id });
+    await new Promise((r) => s.ws.once('close', r));
+    assert.ok(s.audioBytes > 0);
+    await new Promise((r) => setTimeout(r, 150));
+    const [cl] = await db.query<{ state: string }>(`select state from campaign_leads where id = $1`, [clId]);
+    assert.ok(cl!.state !== 'dialing' && cl!.state !== 'in_call', cl!.state);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a call that cannot be set up because of our own error hears a line, not silence', async () => {
+  const c = await insertCall({ status: 'ringing' });
+  const broken: Db = { ...db, query: (async (q: string, p?: unknown[]) => { if (/from (public\.)?tenants where id/.test(q)) throw new Error('db hiccup'); return db.query(q, p); }) as Db['query'], tx: db.tx.bind(db) };
+  const { srv, deps: d } = makeTestVoice({ dbOverride: broken });
+  const addr = await srv.listen();
+  try {
+    const s = await plivo.connectStream(`${addr.replace(/^http/, 'ws')}/media/${signStream(d.env.STREAM_SIGNING_KEY, c.id, d.now())}`, { callId: c.id });
+    await new Promise((r) => s.ws.once('close', r));
+    assert.ok(s.audioBytes > 0);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a caller to a number that belongs to nobody hears a line, not silence', async () => {
+  const { srv, deps: d } = makeTestVoice();
+  const addr = await srv.listen();
+  try {
+    const s = await plivo.connectStream(`${addr.replace(/^http/, 'ws')}/media/${signStream(d.env.STREAM_SIGNING_KEY, `b.none.${randomUUID()}`, d.now())}`, { callId: randomUUID() });
+    await new Promise((r) => s.ws.once('close', r));
+    assert.ok(s.audioBytes > 0);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a deploy lets running calls finish: heartbeats and supervisor commands go on until the last call has ended', async () => {
+  const { shutdown } = await import('../../src/voice/main.ts');
+  const order: string[] = [];
+  let release!: () => void;
+  const cmd = new AbortController();
+  const hb = setInterval(() => { order.push('beat'); }, 5);
+  const p = shutdown({
+    srv: { drain: async () => { order.push('drain'); await new Promise<void>((r) => { release = r; }); }, close: async () => { order.push('close'); } },
+    heartbeat: hb, commands: cmd, poller: new Promise<void>((r) => { cmd.signal.addEventListener('abort', () => r()); }),
+    costs: { stop: async () => { order.push('costs'); } }, db: { close: async () => { order.push('db'); } },
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(order.includes('beat'), 'without heartbeats the reaper hangs up on live callers after 30 s');
+  assert.equal(cmd.signal.aborted, false);
+  release();
+  await p;
+  assert.deepEqual(order.filter((x) => x !== 'beat'), ['drain', 'close', 'costs', 'db']);
+});
+
+test('drain tells the dialler at once that this instance takes no more calls', async () => {
+  const { srv } = makeTestVoice();
+  await srv.heartbeat();
+  await srv.drain(50);
+  const [row] = await db.query<{ draining: boolean }>('select draining from worker_heartbeats where worker_id = $1', [srv.workerId]);
+  assert.equal(row!.draining, true);
+  await srv.close();
+});
+
+test('a database that is away for a moment does not lose how the call ended or what was said; one that stays away leaves a file', async (t) => {
+  const c = await insertCall({ status: 'ringing' });
+  const failed = new Set<string>();
+  const flaky: Db = { ...db, tx: db.tx.bind(db), query: (async (q: string, p?: unknown[]) => {
+    const kind = /into public\.call_turns/.test(q) ? 'turn' : /ended_at = coalesce\(ended_at, \$13/.test(q) ? 'end' : null;
+    if (kind && !failed.has(kind)) { failed.add(kind); throw new Error('connection terminated'); }
+    return db.query(q, p);
+  }) as Db['query'] };
+  const { srv, deps: d } = makeTestVoice({ dbOverride: flaky });
+  const addr = await srv.listen();
+  try {
+    const s = await plivo.connectStream(`${addr.replace(/^http/, 'ws')}/media/${signStream(d.env.STREAM_SIGNING_KEY, c.id, d.now())}`, { callId: c.id });
+    for (let i = 0; i < 100 && !s.audioBytes; i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 100));
+    s.ws.close();
+    let row: { status: string; ended: boolean } | undefined;
+    for (let i = 0; i < 80 && !row?.ended; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      [row] = await db.query<{ status: string; ended: boolean }>(`select status, ended_at is not null and ended_by is not null as ended from calls where id = $1`, [c.id]);
+    }
+    assert.ok(failed.has('end'));
+    assert.equal(row!.ended, true, row!.status);
+    assert.equal((await db.query(`select 1 from call_turns where call_id = $1`, [c.id])).length > 0, failed.has('turn'));
+  } finally {
+    await srv.close();
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), 'call-records-'));
+  t.after(() => { for (const f of readdirSync(dir)) unlinkSync(join(dir, f)); rmdirSync(dir); });
+  const gone = fakeDeps({ db: { ...db, tx: db.tx.bind(db), query: (async () => { throw new Error('still away'); }) as Db['query'] } });
+  const back = { ...gone, db };
+  const c2 = await insertCall({ status: 'in_progress' });
+  const base = { callId: c2.id, tenantId: seeded.tenantId };
+  const end: CallRecord = { ...base, what: 'end', callbackAt: null, endedAt: '2026-12-15T07:05:00.000Z', recordingPath: null, result: { status: 'completed', outcome: 'visit_booked', ended_by: 'agent',
+    answered_by: 'human', language: 'en-IN', fields: { age: '7' }, transfer: null, error: null, customer_turns: 1, metrics: { turns: 1 } as never } };
+  const turn: CallRecord = { ...base, what: 'turn', turn: { seq: 1, role: 'customer', text: 'Saturday is fine', language: 'en-IN', node_id: null, interrupted: false, guardrail_hits: [], facts: [], latency: null, started_ms: 900 } };
+  assert.equal(await saveOrKeep(gone, end, { delays: [1, 1], dir }), false);
+  assert.equal(await saveOrKeep(gone, turn, { delays: [1], dir }), false);
+  const files = readdirSync(dir);
+  assert.equal(files.length, 2);
+  assert.equal(statSync(join(dir, files[0]!)).mode & 0o077, 0, 'the words of a caller are for our own user only');
+  assert.equal(await replayKept(gone, { dir }), 0, 'still away: nothing is thrown away');
+  assert.equal(readdirSync(dir).length, 2);
+
+  // the disk of the old instance is gone after a deploy; the copy in storage is enough, and nothing is left behind afterwards
+  for (const f of files) unlinkSync(join(dir, f));
+  assert.equal(await replayKept(back, { dir }), 2);
+  const [saved] = await db.query<{ status: string; outcome: string; fields: Record<string, string>; said: string }>(
+    `select status, outcome, fields, (select text from call_turns where call_id = calls.id) as said from calls where id = $1`, [c2.id]);
+  assert.deepEqual(saved, { status: 'completed', outcome: 'visit_booked', fields: { age: '7' }, said: 'Saturday is fine' });
+  assert.deepEqual(await back.storage.list('recordings', 'kept-calls'), []);
+  assert.equal(await replayKept(back, { dir }), 0);
+});
+
+const until = async (ok: () => Promise<boolean> | boolean, what: string) => {
+  for (let i = 0; i < 150; i++) { if (await ok()) return; await new Promise((r) => setTimeout(r, 20)); }
+  assert.fail(`never happened: ${what}`);
+};
+const askResume = (addr: string, id: string) => plivo.sendCallback({
+  targetUrl: `${addr}/plivo/${seeded.accountId}/resume?c=${id}`, publicUrl: `https://voice.example.test/plivo/${seeded.accountId}/resume?c=${id}`,
+  params: { CallUUID: `cu-${id}`, From: '+911400000001', To: '+919876500001', CallStatus: 'in-progress' },
+});
+
+test('when the process that runs a call dies, another one picks the caller up where they were', async () => {
+  const { srv } = makeTestVoice();
+  const addr = await srv.listen();
+  try {
+    // what a crash leaves: a claimed stream, no word about its end, and what was said and learned so far
+    const c = await insertCall({ status: 'in_progress' });
+    await db.query(`update calls set stream_id = 'dead-stream', worker_id = 'dead-worker', answered_at = now(), language = null, fields = '{"age":"7"}' where id = $1`, [c.id]);
+    await db.query(`insert into call_turns (tenant_id, call_id, seq, role, text, language, started_ms) values ($1, $2, 1, 'agent', 'How old is your child?', 'en-IN', 0), ($1, $2, 2, 'customer', 'She is seven', 'en-IN', 2000)`, [seeded.tenantId, c.id]);
+
+    const res = await askResume(addr, c.id);
+    assert.match(res.text, /<Stream[^>]*>wss:/);
+    assert.match(res.text, /<Redirect method="POST">https:\/\/voice\.example\.test\/plivo\/[^<]*\/resume\?c=/, 'a second crash is survived too');
+    const s = await plivo.connectStream(`${addr.replace(/^http/, 'ws')}/media/${/\/media\/([^<]+)</.exec(res.text)![1]}`, { callId: c.id });
+    await until(() => s.audioBytes > 0, 'the agent speaks again');
+    await until(() => srv.registry.size === 1, 'the call runs here');
+    s.ws.close();
+    await until(async () => (await db.query(`select 1 from calls where id = $1 and ended_at is not null`, [c.id])).length > 0, 'the call ends');
+    const [row] = await db.query<{ fields: Record<string, string>; text: string }>(`select fields, (select text from call_turns where call_id = calls.id and seq = 3) as text from calls where id = $1`, [c.id]);
+    assert.equal(row!.fields.age, '7', 'what they told us is still known');
+    assert.match(row!.text, /cut off/i);
+
+    assert.match((await askResume(addr, c.id)).text, /<Hangup\/>/, 'a call that ended is over');
+  } finally { await srv.close(); }
+});
+
+test('a call that we ended is not picked up, a call that keeps crashing is let go, and the loser of a take-over writes nothing', async () => {
+  const { srv } = makeTestVoice();
+  const addr = await srv.listen();
+  try {
+    const done = await insertCall({ status: 'in_progress' });
+    await db.query(`update calls set stream_id = 's1', metrics = '{"stream_done": true}' where id = $1`, [done.id]);
+    assert.match((await askResume(addr, done.id)).text, /<Hangup\/>/);
+
+    const loop = await insertCall({ status: 'in_progress' });
+    await db.query(`update calls set stream_id = 's2', metrics = '{"resumes": 3}' where id = $1`, [loop.id]);
+    assert.match((await askResume(addr, loop.id)).text, /<Hangup\/>/);
+
+    const c = await insertCall({ status: 'ringing' });
+    const s = await plivo.connectStream(`${addr.replace(/^http/, 'ws')}/media/${signStream(deps.env.STREAM_SIGNING_KEY, c.id, deps.now())}`, { callId: c.id });
+    await until(() => srv.registry.size === 1, 'the call runs');
+    await db.query(`update calls set stream_id = 'taken-by-another' where id = $1`, [c.id]);
+    s.ws.close();
+    await until(() => srv.registry.size === 0, 'we let go');
+    const [row] = await db.query<{ status: string }>(`select status from calls where id = $1`, [c.id]);
+    assert.equal(row!.status, 'in_progress');
+  } finally { await srv.close(); }
+});
+
+test('an instance without room hands the caller to one that has it, and says "busy" only when nobody has', async () => {
+  const { srv } = makeTestVoice({ capacity: 1 });
+  const addr = await srv.listen();
+  const beat = (free: boolean) => db.query(
+    `insert into worker_heartbeats (worker_id, service, active_calls, capacity, draining, version, seen_at) values ('other', 'voice', $1, 40, false, 'x', $2)
+     on conflict (worker_id) do update set active_calls = excluded.active_calls`, [free ? 0 : 40, deps.now()]);
+  try {
+    srv.registry.add('someone', {} as never);
+    await db.query(`delete from worker_heartbeats`);
+    await beat(true);
+    const c = await insertCall({ status: 'in_progress' });
+    const wss = `${addr.replace(/^http/, 'ws')}/media/${signStream(deps.env.STREAM_SIGNING_KEY, c.id, deps.now())}`;
+    const s = await plivo.connectStream(wss, { callId: c.id });
+    await until(() => s.ws.readyState >= 2, 'the socket closes');
+    assert.equal(s.audioBytes, 0);
+    assert.match((await askResume(addr, c.id)).text, /<Stream/);
+
+    await beat(false);
+    const s2 = await plivo.connectStream(wss, { callId: c.id });
+    await until(() => s2.audioBytes > 0, 'the busy line');
+    s2.ws.close();
+  } finally {
+    srv.registry.remove('someone');
+    await db.query(`delete from worker_heartbeats`);
     await srv.close();
   }
 });

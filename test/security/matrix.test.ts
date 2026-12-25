@@ -252,6 +252,7 @@ const MATRIX: RouteSpec[] = [
   { method: 'POST', url: '/plivo/:account/ring', auth: 'plivo', path: `/plivo/${ID_0}/ring`, body: {} },
   { method: 'POST', url: '/plivo/:account/hangup', auth: 'plivo', path: `/plivo/${ID_0}/hangup`, body: {} },
   { method: 'POST', url: '/plivo/:account/stream-status', auth: 'plivo', path: `/plivo/${ID_0}/stream-status`, body: {} },
+  { method: 'POST', url: '/plivo/:account/resume', auth: 'plivo', path: `/plivo/${ID_0}/resume`, body: {} },
   { method: 'POST', url: '/plivo/:account/amd', auth: 'plivo', path: `/plivo/${ID_0}/amd`, body: {} },
   { method: 'POST', url: '/plivo/:account/transfer', auth: 'plivo', path: `/plivo/${ID_0}/transfer`, body: {} },
   { method: 'POST', url: '/plivo/:account/dial-done', auth: 'plivo', path: `/plivo/${ID_0}/dial-done`, body: {} },

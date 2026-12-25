@@ -466,9 +466,9 @@ export async function tick(deps: Deps): Promise<{ added: number; skippedLate: nu
   let added = 0;
   let skippedLate = 0;
 
-  for (const a of autos) {
+  const runOne = async (a: (typeof autos)[number]): Promise<void> => {
     const parsedCfg = AutomationConfig.safeParse(a.config);
-    if (!parsedCfg.success) continue;
+    if (!parsedCfg.success) return;
     const cfg = parsedCfg.data;
 
     if (cfg.trigger === 'date_field') {
@@ -498,18 +498,19 @@ export async function tick(deps: Deps): Promise<{ added: number; skippedLate: nu
     }
 
     const items = await dueNow(deps.db, { id: a.id, tenantId: a.tenant_id, config: cfg }, now);
-    if (!items.length) continue;
+    if (!items.length) return;
 
     const win = clampCampaignWindow(a);
-    for (const item of items) {
-      const [claimed] = await deps.db.query<{ subject: string }>(
+    // The mark and the campaign row are written together: a mark without the row would mean this person is never called.
+    for (const item of items) await deps.db.tx(async (db) => {
+      const [claimed] = await db.query<{ subject: string }>(
         `insert into public.automation_runs (automation_id, tenant_id, subject, created_at)
          values ($1, $2, $3, $4::timestamptz)
          on conflict do nothing
          returning subject`,
         [a.id, a.tenant_id, item.subject, now],
       );
-      if (!claimed) continue;
+      if (!claimed) return;
 
       const nextAt = nextAllowed(now, win);
       const startsAtMs = item.context.trigger === 'before_booking' && item.context.starts_at
@@ -520,7 +521,7 @@ export async function tick(deps: Deps): Promise<{ added: number; skippedLate: nu
 
       if (now.getTime() - item.at.getTime() > SIX_HOURS_MS || pastAppointment) {
         skippedLate += 1;
-        await deps.db.query(
+        await db.query(
           `insert into public.audit_log (tenant_id, actor_kind, action, target, detail)
            values ($1, 'system', 'automation.skipped_late', $2, $3::jsonb)`,
           [
@@ -530,15 +531,19 @@ export async function tick(deps: Deps): Promise<{ added: number; skippedLate: nu
           ],
         );
         log.warn({ tenantId: a.tenant_id, automationId: a.id, leadId: item.leadId }, 'automation_skipped_late');
-        continue;
+        return;
       }
 
-      const [res] = await deps.db.query<{ ok: boolean }>(
+      const [res] = await db.query<{ ok: boolean }>(
         `select app.add_campaign_lead($1, $2, $3, $4::timestamptz, 1, $5::jsonb, true) as ok`,
         [a.tenant_id, a.campaign_id, item.leadId, nextAt.toISOString(), JSON.stringify(item.context)],
       );
       if (res?.ok) added += 1;
-    }
+    });
+  };
+
+  for (const a of autos) {
+    await runOne(a).catch((err) => log.error({ tenantId: a.tenant_id, automationId: a.id, err: String(err) }, 'automation_failed')); // the others still run
   }
 
   return { added, skippedLate };

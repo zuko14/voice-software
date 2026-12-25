@@ -768,3 +768,33 @@ test('eraseLead cancels active outbound calls without colliding on calls_one_act
   const evalRows = await db.query(`select 1 from public.call_evaluations where call_id = $1`, [evalCall!.id]);
   assert.equal(evalRows.length, 0);
 });
+
+test('eraseLead removes test calls made from their real calls, the replays of them, and their name in suggestions', async () => {
+  const s = await seedTenant(db, { leads: 1 });
+  const leadId = s.leadIds[0]!;
+  await db.query(`update leads set name = 'Lakshmi Narasimha' where id = $1`, [leadId]);
+  const id = () => randomUUID();
+  const [callId, golden, other, cluster, proposal] = [id(), id(), id(), id(), id()];
+  await db.query(
+    `insert into calls (id, tenant_id, lead_id, agent_id, agent_version_id, phone_number_id, telephony_account_id, direction, mission, customer_phone, status, ended_at)
+     select $1, $2, $3, $4, $5, $6, $7, 'outbound', 'invite_visit', phone_e164, 'completed', now() from leads where id = $3`,
+    [callId, s.tenantId, leadId, s.agentId, s.agentVersionId, s.numberId, s.accountId]);
+  for (const [g, from] of [[golden, callId], [other, null]])
+    await db.query(`insert into golden_calls (id, tenant_id, agent_id, name, source_call_id, language, script, expectations) values ($1, $2, $3, 'G', $4, 'en-IN', '{"utterances":["my son has asthma"]}', '[]')`, [g, s.tenantId, s.agentId, from]);
+  await db.query(`insert into failure_clusters (id, tenant_id, agent_id, mission, type, topic) values ($1, $2, $3, 'invite_visit', 'goal_drift', 'Lakshmi asked twice')`, [cluster, s.tenantId, s.agentId]);
+  await db.query(`insert into failure_cluster_items (tenant_id, cluster_id, call_id, person_key, severity, occurred_at) values ($1, $2, $3, 'p', 1, now())`, [s.tenantId, cluster, callId]);
+  await db.query(
+    `insert into improvement_proposals (id, tenant_id, agent_id, cluster_id, kind, title, rationale, patch, base_version_id) values ($1, $2, $3, $4, 'prompt_patch', 'T', 'Lakshmi wanted a time', '{"kind":"prompt_patch","node_id":"n","goal":"Ask Lakshmi"}', $5)`,
+    [proposal, s.tenantId, s.agentId, cluster, s.agentVersionId]);
+  const result = (g: string) => ({ golden_id: g, arm: 'base', repeat: 1, passed: true, failed_expectations: [], violations: [], score: 90, transcript: [{ role: 'customer', text: 'my son has asthma' }] });
+  await db.query(`insert into regression_runs (tenant_id, proposal_id, base_version_id, candidate_version_id, status, results) values ($1, $2, $3, $3, 'passed', $4)`,
+    [s.tenantId, proposal, s.agentVersionId, JSON.stringify([result(golden), result(other)])]);
+
+  await eraseLead(fakeDeps({ db }), s.tenantId, leadId);
+
+  assert.deepEqual((await db.query<{ id: string }>(`select id from golden_calls where tenant_id = $1`, [s.tenantId])).map((g) => g.id), [other]);
+  const [run] = await db.query<{ results: Array<{ transcript: unknown[]; passed: boolean }> }>(`select results from regression_runs where proposal_id = $1`, [proposal]);
+  assert.deepEqual(run!.results.map((r) => [r.transcript.length, r.passed]), [[0, true], [1, true]]);
+  const [left] = await db.query<{ t: string }>(`select p.rationale || p.patch::text || c.topic as t from improvement_proposals p join failure_clusters c on c.id = p.cluster_id where p.id = $1`, [proposal]);
+  assert.doesNotMatch(left!.t, /Lakshmi/);
+});

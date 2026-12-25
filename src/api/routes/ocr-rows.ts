@@ -4,7 +4,7 @@ import { encodeCursor } from '../../billing/credits.ts';
 import { OcrDecision, OcrRowPage } from '../../contracts/api.ts';
 import { Id, Ok, PageQuery } from '../../contracts/common.ts';
 import { upsertLeads } from '../../leads/dedupe.ts';
-import { refreshOcrAutoAccept } from '../../leads/ocr-job.ts';
+import { recountBatch, refreshOcrAutoAccept } from '../../leads/ocr-job.ts';
 import { AppError } from '../../lib/errors.ts';
 import { normalizePhone } from '../../lib/phone.ts';
 import { route } from '../route.ts';
@@ -194,44 +194,7 @@ export function ocrRowRoutes(app: FastifyInstance): void {
           );
         }
 
-        const [agg] = await tx.query<{
-          found: number;
-          accepted: number;
-          review: number;
-          duplicate: number;
-          invalid: number;
-          done_images: number;
-        }>(
-          `select
-             count(*)::int as found,
-             count(*) filter (where status in ('auto_accepted', 'accepted'))::int as accepted,
-             count(*) filter (where status = 'needs_review')::int as review,
-             count(*) filter (where status = 'duplicate')::int as duplicate,
-             count(*) filter (where status in ('invalid', 'rejected'))::int as invalid,
-             count(distinct image_path)::int as done_images
-           from public.ocr_extractions
-           where tenant_id = $1 and batch_id = $2`,
-          [c.tenantId, row.batch_id],
-        );
-
-        const counts = {
-          found: agg?.found ?? 0,
-          accepted: agg?.accepted ?? 0,
-          review: agg?.review ?? 0,
-          duplicate: agg?.duplicate ?? 0,
-          invalid: agg?.invalid ?? 0,
-        };
-        const allDone =
-          batch.status === 'needs_review' ||
-          (agg?.done_images ?? 0) >= Math.max(1, batch.storage_paths.length);
-        const nextStatus = !allDone ? 'processing' : counts.review > 0 ? 'needs_review' : 'ready';
-
-        await tx.query(
-          `update public.lead_batches
-           set status = $3, counts = $4::jsonb
-           where tenant_id = $1 and id = $2`,
-          [c.tenantId, row.batch_id, nextStatus, JSON.stringify(counts)],
-        );
+        const { status: nextStatus, counts } = await recountBatch(tx, c.tenantId, row.batch_id);
 
         await tx.query('select app.audit($1, $2, $3, $4::jsonb)', [
           c.tenantId,

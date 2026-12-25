@@ -19,14 +19,14 @@ export type TrendPoint = {
 };
 
 const TONE_VAR: Record<NonNullable<BarDatum['tone']>, string> = {
-  reef: 'var(--reef)',
-  lamp: 'var(--lamp)',
-  ember: 'var(--ember-text)',
+  reef: 'var(--series-1)',
+  lamp: 'var(--series-2)',
+  ember: 'var(--series-3)',
   quiet: 'var(--quiet)',
 };
 
 /**
- * Accessible horizontal bar chart using doc 08 §2 series tokens (--reef, --lamp, --ember-text, --quiet).
+ * Accessible horizontal bar chart using the doc 08 §2 series tokens.
  * Loaded lazily on Reports only; includes a real <table> behind it for screen readers and export.
  */
 export function BarChart({
@@ -94,7 +94,7 @@ export function BarChart({
 }
 
 /**
- * Daily trend SVG chart (Booked in --reef, Reached in --lamp, Dialled in --quiet) with an accessible <table> behind it.
+ * Daily trend SVG chart (Booked in champagne, Reached in sapphire, Dialled in light sapphire) with an accessible <table> behind it.
  */
 export function TrendChart({
   title,
@@ -120,11 +120,12 @@ export function TrendChart({
   const plotH = height - padT - padB;
   const n = Math.max(1, points.length);
   const groupW = plotW / n;
+  const every = Math.ceil(52 / groupW); // a date needs about 52 px
   const barW = Math.max(4, Math.min(16, (groupW * 0.7) / 3));
   const SERIES = [
-    { name: 'Booked', color: 'var(--reef)', pick: (p: TrendPoint) => p.wins },
-    { name: 'Reached', color: 'var(--lamp)', pick: (p: TrendPoint) => p.connected },
-    { name: 'Dialled', color: 'var(--quiet)', pick: (p: TrendPoint) => p.dials },
+    { name: 'Dialled', color: 'var(--series-3)', pick: (p: TrendPoint) => p.dials },
+    { name: 'Reached', color: 'var(--series-1)', pick: (p: TrendPoint) => p.connected },
+    { name: 'Booked', color: 'var(--series-2)', pick: (p: TrendPoint) => p.wins },
   ];
   const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
 
@@ -149,7 +150,7 @@ export function TrendChart({
             {SERIES.map((se, i) => (
               <linearGradient key={se.name} id={`${gid}-${i}`} x1="0" x2="0" y1="0" y2="1">
                 <stop offset="0" stopColor={se.color} />
-                <stop offset="1" stopColor={se.color} stopOpacity={0.45} />
+                <stop offset="1" stopColor={se.color} stopOpacity={0.78} />
               </linearGradient>
             ))}
           </defs>
@@ -173,9 +174,7 @@ export function TrendChart({
                     <path key={se.name} d={topRounded(x0 + si * (barW + 4), padT + plotH - h, barW, h, Math.min(4, barW / 2))} fill={`url(#${gid}-${si})`} />
                   );
                 })}
-                <text x={padL + i * groupW + groupW / 2} y={height - 6} textAnchor="middle" fill="var(--quiet)" fontSize={11}>
-                  {pt.label}
-                </text>
+                {i % every === 0 && <text x={padL + i * groupW + groupW / 2} y={height - 6} textAnchor="middle" fill="var(--quiet)" fontSize={12}>{pt.label}</text>}
               </g>
             );
           })}

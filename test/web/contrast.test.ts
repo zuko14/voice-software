@@ -26,8 +26,8 @@ function theme(selector: RegExp): Record<string, Rgba> {
   for (const m of block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) { try { out[m[1]!] = color(m[2]!); } catch { /* not a colour */ } }
   return out;
 }
-const THEMES: Record<string, Record<string, Rgba>> = { night: theme(/:root(?!\[)/), day: theme(/:root\[data-theme='day'\]/) };
-const TEXT = ['--text', '--quiet', '--lamp', '--reef', '--ember-text', '--alarm'];
+const THEMES: Record<string, Record<string, Rgba>> = { light: theme(/:root(?!\[)/), dark: theme(/:root\[data-theme='dark'\]/) };
+const TEXT = ['--text', '--quiet', '--accent', '--lamp', '--reef', '--ember-text', '--alarm'];
 const MAX_EMBER = 0.35; // doc 08 section 2: the third sky field is at most 35% opaque at its centre
 
 for (const [name, t] of Object.entries(THEMES)) {
@@ -44,8 +44,8 @@ for (const [name, t] of Object.entries(THEMES)) {
   test(`${name}: text on the action button reaches 4.5:1 at both ends of its gradient`, () => {
     for (const k of ['--action', '--action-hi']) assert.ok(ratio(need('--action-ink'), need(k)) >= 4.5, `${name} action-ink on ${k} is ${ratio(need('--action-ink'), need(k)).toFixed(2)}:1`);
   });
-  test(`${name}: only --text is used on the bare sky, and it reaches 4.5:1 there`, () => {
-    assert.ok(ratio(need('--text'), worstSky) >= 4.5, `${name} text on bare sky is ${ratio(need('--text'), worstSky).toFixed(2)}:1`);
+  test(`${name}: --text, --quiet and links reach 4.5:1 on the bare sky`, () => {
+    for (const k of ['--text', '--quiet', '--accent']) assert.ok(ratio(need(k), worstSky) >= 4.5, `${name} ${k} on bare sky is ${ratio(need(k), worstSky).toFixed(2)}:1`);
   });
   test(`${name}: --deep, --tide and --ember are defined`, () => { for (const k of ['--deep', '--tide', '--ember', '--pane']) need(k); });
 }

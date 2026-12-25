@@ -6,6 +6,7 @@ import { verbalize } from '../../knowledge/verbalize.ts';
 import type { CostSink, CostTag, Storage } from '../../lib/deps.ts';
 import type { Env } from '../../lib/env.ts';
 import { AppError } from '../../lib/errors.ts';
+import { log } from '../../lib/log.ts';
 import { Breaker } from '../../llm/breaker.ts';
 import { createDeepgramTts } from './deepgram.ts';
 import { createSarvamTts } from './sarvam.ts';
@@ -14,6 +15,7 @@ import { buildTtsCostEvent, cacheKey, ttsRoutesFor, type TtsCandidate } from './
 export { cacheKey };
 
 const DEFAULT_MAX_BYTES = 64 * 1024 * 1024; // 64 MB LRU
+const BUCKET_GET_MS = 1000;
 const BUCKET = 'tts-cache';
 const PLACEHOLDER_ALL = /\{([a-z][a-z0-9_]*)\}/g;
 const PLACEHOLDER = /\{[a-z][a-z0-9_]*\}/;
@@ -25,7 +27,10 @@ export class LineCache {
   #mem = new Map<string, Buffer>();
   #bytes = 0;
 
-  constructor(storage: Storage, maxBytes = DEFAULT_MAX_BYTES) {
+  #getMs: number;
+
+  constructor(storage: Storage, maxBytes = DEFAULT_MAX_BYTES, getMs = BUCKET_GET_MS) {
+    this.#getMs = getMs;
     this.#storage = storage;
     this.#maxBytes = maxBytes;
   }
@@ -64,7 +69,12 @@ export class LineCache {
     const memHit = this.getMem(key);
     if (memHit) return memHit;
     if (o.bucket === false) return null;
-    const stored = await this.#storage.get(BUCKET, key);
+    // The bucket only saves money: when it fails or is slow, the line is made again.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stored = await Promise.race([
+      this.#storage.get(BUCKET, key).catch((e) => { log.warn({ err: String(e) }, 'tts_cache_get_failed'); return null; }),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.#getMs); }),
+    ]).finally(() => clearTimeout(timer));
     if (!stored || stored.length === 0) return null;
     this.setMem(key, stored);
     return stored;
@@ -89,6 +99,7 @@ export class Speaker {
     now: () => Date;
     fetchFn?: typeof fetch;
     urls?: { sarvam?: string; deepgram?: string };
+    stallMs?: number;
   };
   #chars = new Map<string, { provider: 'sarvam' | 'deepgram'; model: string; chars: number }>();
   #done = false;
@@ -104,6 +115,7 @@ export class Speaker {
     now?: () => Date;
     fetchFn?: typeof fetch;
     urls?: { sarvam?: string; deepgram?: string };
+    stallMs?: number;
   }) {
     this.#d = { ...d, now: d.now ?? (() => new Date()) };
   }
@@ -167,8 +179,8 @@ export class Speaker {
           this.#countChars(c.provider, c.model, chars);
         };
         const tts = c.provider === 'deepgram'
-          ? createDeepgramTts(this.#d.env.DEEPGRAM_API_KEY, { url: this.#d.urls?.deepgram, fetchFn: this.#d.fetchFn, onAccepted })
-          : createSarvamTts(this.#d.env.SARVAM_API_KEY, { url: this.#d.urls?.sarvam, fetchFn: this.#d.fetchFn, onAccepted });
+          ? createDeepgramTts(this.#d.env.DEEPGRAM_API_KEY, { url: this.#d.urls?.deepgram, fetchFn: this.#d.fetchFn, onAccepted, stallMs: this.#d.stallMs })
+          : createSarvamTts(this.#d.env.SARVAM_API_KEY, { url: this.#d.urls?.sarvam, fetchFn: this.#d.fetchFn, onAccepted, stallMs: this.#d.stallMs });
 
         const chunks: Buffer[] = [];
         let okReported = false;
@@ -186,7 +198,7 @@ export class Speaker {
           const full = Buffer.concat(chunks);
           if (o.cacheInMem && full.length > 0) {
             const key = cacheKey({ text: o.text, lang: o.lang, model: c.model, voice: c.voice, pace: c.pace });
-            await this.#d.cache.put(key, full, { bucket: o.cacheInBucket });
+            this.#d.cache.put(key, full, { bucket: o.cacheInBucket }).catch((e) => log.warn({ err: String(e) }, 'tts_cache_put_failed')); // nobody waits for the upload
           }
           completed = true;
           return;

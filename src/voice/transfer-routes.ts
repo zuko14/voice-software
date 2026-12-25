@@ -5,8 +5,7 @@ import { handleCallEnded } from '../dialer/retry.ts';
 import type { Deps } from '../lib/deps.ts';
 import type { log } from '../lib/log.ts';
 import { emit } from '../omni/webhooks.ts';
-import { dialXml, HANGUP_XML, streamXml } from '../telephony/plivo-xml.ts';
-import { signStream } from '../telephony/stream-token.ts';
+import { dialXml, HANGUP_XML } from '../telephony/plivo-xml.ts';
 import { LiveFeed } from './live.ts';
 import { chooseTarget } from './tools/transfer.ts';
 
@@ -17,6 +16,7 @@ const DIAL_TIMEOUT_SEC = 25;
 export type TransferRouteHelpers = {
   verifySignedPlivo(req: FastifyRequest, reply: FastifyReply, accountId: string): Promise<Record<string, string | string[]> | null>;
   sendXml(reply: FastifyReply, xml: string): FastifyReply;
+  streamTo(account: string, subject: string, callId: string | null): string;
   logger: typeof log;
 };
 
@@ -239,11 +239,6 @@ export function registerTransferRoutes(app: FastifyInstance, deps: Deps, h: Tran
 
     new LiveFeed(deps.realtime, call.tenant_id, call.id).state('in_progress', null);
 
-    const token = signStream(deps.env.STREAM_SIGNING_KEY, call.id, now);
-    const wssBase = deps.env.PUBLIC_VOICE_URL.replace(/^http/, 'ws').replace(/\/$/, '');
-    const wss = `${wssBase}/media/${token}`;
-    const statusUrlObj = new URL(`/plivo/${account}/stream-status`, deps.env.PUBLIC_VOICE_URL);
-    statusUrlObj.searchParams.set('c', call.id);
-    return h.sendXml(reply, streamXml({ wss, statusUrl: statusUrlObj.href }));
+    return h.sendXml(reply, h.streamTo(account, call.id, call.id));
   });
 }

@@ -63,6 +63,14 @@ async function pollOnce(deps: Deps, workerId: string, registry: CallRegistry): P
   }
 }
 
+/** Plivo tells any instance that a machine answered; the one that runs the call reads it here. */
+async function pollMachines(deps: Deps, workerId: string, registry: CallRegistry): Promise<void> {
+  if (registry.size === 0) return;
+  const rows = await deps.db.query<{ id: string }>(
+    `select id from public.calls where worker_id = $1 and status = 'in_progress' and direction = 'outbound' and answered_by = 'machine'`, [workerId]);
+  for (const r of rows) registry.get(r.id)?.onAmd(true); // it listens once
+}
+
 /**
  * Polls `call_commands` for calls owned by `workerId` and applies them to live sessions.
  * Runs until `signal` is aborted; commands take effect within ~0.5 s (< 1.5 s SLA).
@@ -77,6 +85,7 @@ export async function pollCommands(
   while (!signal.aborted) {
     try {
       await pollOnce(deps, workerId, registry);
+      await pollMachines(deps, workerId, registry);
     } catch (err) {
       if (!signal.aborted) {
         log.warn({ workerId, err: String(err) }, 'command_poll_failed');

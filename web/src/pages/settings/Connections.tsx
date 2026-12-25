@@ -290,7 +290,7 @@ export function ConnectionsSettings() {
       {err && <p role="alert" className="notice" style={{ margin: 0 }}>{err}</p>}
 
       {hasIngest && (
-        <section className="pane stack" style={{ padding: 16 }}>
+        <section className="pane stack" style={{ padding: 'var(--pad)' }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <div className="stack" style={{ gap: 4 }}>
               <strong>{s.settings.connections.adFormsTitle}</strong>
@@ -393,7 +393,7 @@ export function ConnectionsSettings() {
       )}
 
       {hasWebhooks && (
-        <section className="pane stack" style={{ padding: 16 }}>
+        <section className="pane stack" style={{ padding: 'var(--pad)' }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <div className="stack" style={{ gap: 4 }}>
               <strong>{s.settings.connections.webhooksTitle}</strong>

@@ -380,3 +380,29 @@ test('XLSX preview & leads.import plus manual batch creation work end-to-end', a
   assert.equal(manualRes.json().status, 'ready');
   assert.equal(manualRes.json().counts.accepted, 1);
 });
+
+test('paging through leads, tasks, do-not-call numbers and campaigns shows every row once, also when one import gave them all the same time', async () => {
+  const s = await seedTenant(db, { leads: 0 });
+  const deps = fakeDeps({ db });
+  const app = buildServer(deps, { checkReplies: true });
+  const headers = { authorization: `Bearer ${deps.fake.signIn(s.adminId)}`, 'x-tenant-id': s.tenantId };
+  const at = '2026-12-10T10:00:00.123456Z';
+  await db.query(`insert into leads (tenant_id, phone_e164, name, created_at) select $1, '+9198111' || lpad(i::text, 5, '0'), 'L' || i, $2 from generate_series(1, 7) i`, [s.tenantId, at]);
+  await db.query(`insert into dnc_registry (tenant_id, phone_e164, reason, created_at) select $1, '+9198222' || lpad(i::text, 5, '0'), 'admin', $2 from generate_series(1, 7) i`, [s.tenantId, at]);
+  await db.query(`insert into tasks (tenant_id, kind, title, due_at, created_at) select $1, 'question', 'T' || i, $2, $2 from generate_series(1, 7) i`, [s.tenantId, at]);
+  await db.query(`insert into lead_batches (tenant_id, source, label, consent_basis, consent_note, status, created_at) select $1, 'csv', 'B' || i, 'explicit', 'x', 'ready', $2 from generate_series(1, 7) i`, [s.tenantId, at]);
+  await db.query(`insert into campaigns (tenant_id, name, mission, purpose, agent_id, phone_number_id, created_at) select $1, 'C' || i, 'invite', 'promotional', $3, $4, $2 from generate_series(1, 7) i`, [s.tenantId, at, s.agentId, s.numberId]);
+  for (const url of ['/api/v1/leads?', '/api/v1/dnc?', '/api/v1/tasks?status=open&', '/api/v1/lead-batches?', '/api/v1/campaigns?']) {
+    const seen: string[] = [];
+    let cursor = '';
+    for (let page = 0; page < 10; page++) {
+      const r = await app.inject({ method: 'GET', url: `${url}limit=3${cursor && `&cursor=${encodeURIComponent(cursor)}`}`, headers });
+      assert.equal(r.statusCode, 200, `${url} ${r.body}`);
+      seen.push(...r.json().items.map((x: { id?: string; phone_e164: string }) => x.id ?? x.phone_e164));
+      cursor = r.json().next_cursor ?? '';
+      if (!cursor) break;
+    }
+    assert.equal(seen.length, 7, `${url} shows ${seen.length} of 7`);
+    assert.equal(new Set(seen).size, 7, url);
+  }
+});

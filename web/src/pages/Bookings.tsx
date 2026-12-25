@@ -357,7 +357,7 @@ export function BookingsPage() {
         q={calsQ}
         isEmpty={(list) => list.length === 0}
         empty={
-          <section className="pane" style={{ padding: 16 }}>
+          <section className="pane" style={{ padding: 'var(--pad)' }}>
             <Empty action={<Link className="btn" to="/app/settings/calendars">{s.bookings.openCalendars}</Link>}>
               {s.bookings.noCalendars}
             </Empty>
@@ -366,7 +366,7 @@ export function BookingsPage() {
       >
         {() => (
           <>
-            <section className="pane row" style={{ padding: 16, justifyContent: 'space-between' }}>
+            <section className="pane row" style={{ padding: 'var(--pad)', justifyContent: 'space-between' }}>
               <div className="row">
                 <SelectField label={s.bookings.calendar} value={activeCal?.id ?? ''} onChange={(e) => setCalId(e.target.value)}>
                   {cals.map((c) => (
@@ -387,7 +387,7 @@ export function BookingsPage() {
               </div>
             </section>
 
-            <section className="pane stack" style={{ padding: 16 }}>
+            <section className="pane stack" style={{ padding: 'var(--pad)' }}>
               <h2>{s.bookings.slotsTitle}</h2>
               <QueryState q={slotsQ}>
                 {() => (
@@ -430,7 +430,7 @@ export function BookingsPage() {
               </QueryState>
             </section>
 
-            <section className="pane stack" style={{ padding: 16 }}>
+            <section className="pane stack" style={{ padding: 'var(--pad)' }}>
               <h2>{s.bookings.appointmentsTitle}</h2>
               {err && !addOpen && !moveAppt && <p role="alert" className="notice" style={{ margin: 0 }}>{err}</p>}
               <QueryState q={apptsQ}>

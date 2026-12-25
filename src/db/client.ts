@@ -30,7 +30,10 @@ export function connect(url: string, o: { max?: number } = {}): Db & { close(): 
   const sql = postgres(url, {
     max: o.max ?? 10,
     prepare: false, // Supabase's transaction pooler (port 6543) does not keep prepared statements
+    transform: { undefined: null },
     types: {
+      // Callers pass jsonb already stringified. The driver's own rule would stringify it again and store a JSON string.
+      json: { to: 3802, from: [114, 3802], serialize: (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v)), parse: (v: string) => JSON.parse(v) as unknown },
       bigint: { to: 20, from: [20], serialize: String, parse: parseNumber },
       numeric: { to: 1700, from: [1700], serialize: String, parse: parseNumber },
     },

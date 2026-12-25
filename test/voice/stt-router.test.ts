@@ -361,3 +361,39 @@ test('English-only failover uses Sarvam saaras:v4 en-IN and setLanguage updates 
   stream.close();
   await sleep(30);
 });
+
+test('an open Deepgram stream follows the caller language: auto starts with the first language of the agent, a switch reopens the stream', async (t) => {
+  const novaLangs: Array<string | null> = [];
+  const srv = await startMultiWs((path, _ws, req) => { if (path === '/nova') novaLangs.push(new URL(req.url!, 'http://x').searchParams.get('language')); });
+  t.after(() => srv.close());
+  const breakers = { sarvam: new Breaker('sarvam'), deepgram: new Breaker('deepgram') };
+  for (let i = 0; i < 3; i++) breakers.sarvam.fail();
+  const events: SttEvent[] = [];
+  const stream = openRoutedStt({
+    spec: makeSpec(['te-IN', 'en-IN']), lang: 'auto', env: ENV, breakers, costs: { add() {}, flush: async () => {} }, cost: TAG, sessionId: 'call-lang',
+    onEvent: (e) => events.push(e), onFailover: () => {}, urls: srv.urls, reconnectDelayMs: 10,
+  });
+  await sleep(60);
+  stream.setLanguage('en-IN');
+  stream.setLanguage('en-IN'); // the same again: nothing to do
+  await sleep(80);
+  assert.deepEqual(novaLangs, ['te', 'en']);
+  assert.equal(events.length, 0, 'the session never sees the change');
+  stream.close();
+});
+
+test('a caller who thinks for a while before the first word does not count as a slow provider', async (t) => {
+  const srv = await startMultiWs((path, ws) => { if (path === '/sarvam') setTimeout(() => ws.send(JSON.stringify({ event: 'transcript.partial', text: 'hi' })), 20); });
+  t.after(() => srv.close());
+  const breakers = { sarvam: new Breaker('sarvam'), deepgram: new Breaker('deepgram') };
+  const real = Date.now;
+  let skew = 0;
+  Date.now = () => real() + (skew += 3000); // every look at the clock is 3 s later
+  t.after(() => { Date.now = real; });
+  for (let i = 0; i < 20; i++) {
+    const s = openRoutedStt({ spec: makeSpec(['te-IN', 'en-IN']), lang: 'auto', env: ENV, breakers, costs: { add() {}, flush: async () => {} }, cost: TAG, sessionId: `c-${i}`, onEvent: () => {}, onFailover: () => {}, urls: srv.urls });
+    await sleep(35);
+    s.close();
+  }
+  assert.equal(breakers.sarvam.state(), 'closed');
+});

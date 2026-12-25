@@ -172,7 +172,7 @@ function Editor({ id, initial }: { id: string; initial: Detail }) {
       <ErrorLine error={publishError ?? saveError} />
       {publishError instanceof UiError && /fact/i.test(publishError.message) && <Link to="/app/agents/$id/knowledge" params={{ id }}>{w.brain.openIt}</Link>}
       {problems.length > 0 && (
-        <section className="pane stack" style={{ padding: 16 }} aria-label={w.fix.title}>
+        <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={w.fix.title}>
           <p style={{ margin: 0 }}>{w.fix.line}</p>
           <ul className="list">{problems.map(({ e }, i) => <li key={i}><button type="button" className="linkish" onClick={() => { setTab(e.tab); setFocus(e.field); }}>{e.text}</button></li>)}</ul>
         </section>
@@ -182,7 +182,7 @@ function Editor({ id, initial }: { id: string; initial: Detail }) {
           <div className="tabs" role="tablist" aria-label={w.tabsLabel}>
             {TABS.map((k) => <button key={k} role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}>{w.tabs[k]}</button>)}
           </div>
-          <div role="tabpanel">{body[tab]}</div>
+          <div role="tabpanel" className="pane" style={{ padding: 'var(--pad)' }}>{body[tab]}</div>
         </div>
         <TestPanel s={s} />
       </div>

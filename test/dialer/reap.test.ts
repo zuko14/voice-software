@@ -232,3 +232,26 @@ test('calls.reconcile asks Plivo for status & duration, handles invalid_number a
   assert.equal(audit.length, 1);
   assert.ok(audit[0]!.detail.reason);
 });
+
+test('a campaign lead whose call ended without telling the campaign is moved on, and one broken row does not stop the others', async () => {
+  const s = await seedTenant(db, { leads: 2 });
+  const campId = await seedCampaign(s);
+  const now = new Date('2026-12-15T07:00:00Z');
+  const deps = fakeDeps({ db, telephony: fakeTelephony() });
+  deps.fake.clock.set(now);
+  const ids: string[] = [];
+  for (const [i, minutes] of [5, 1].entries()) {
+    const cl = randomUUID(), c = randomUUID();
+    await db.query(`insert into campaign_leads (id, tenant_id, campaign_id, lead_id, state, attempts, last_call_id) values ($1, $2, $3, $4, 'in_call', 1, $5)`, [cl, s.tenantId, campId, s.leadIds[i], c]);
+    await db.query(
+      `insert into calls (id, tenant_id, direction, campaign_id, campaign_lead_id, lead_id, agent_id, agent_version_id, phone_number_id, telephony_account_id, mission, customer_phone, status, outcome, created_at, ended_at)
+       values ($1, $2, 'outbound', $3, $4, $5, $6, $7, $8, $9, 'invite_visit', $11, 'completed', 'callback', $10, $10)`,
+      [c, s.tenantId, campId, cl, s.leadIds[i], s.agentId, s.agentVersionId, s.numberId, s.accountId, new Date(now.getTime() - minutes * 60_000), `+91982222222${i}`],
+    );
+    ids.push(cl);
+  }
+  await reapCalls(deps);
+  const states = await db.query<{ id: string; state: string }>(`select id, state from campaign_leads where id = any($1::uuid[])`, [ids]);
+  assert.notEqual(states.find((x) => x.id === ids[0])!.state, 'in_call');
+  assert.equal(states.find((x) => x.id === ids[1])!.state, 'in_call', 'a call that ended a moment ago is left to its own process');
+});

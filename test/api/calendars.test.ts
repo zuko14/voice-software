@@ -212,3 +212,21 @@ test('staff can add, list, and move bookings with the same room capacity check',
   assert.equal(page.json().items.length, 2);
   assert.ok(page.json().items[0].phone.includes('******'));
 });
+
+test('bringing a canceled booking back needs a free seat, and slots are asked for at most 62 days at a time', async () => {
+  const s = await seedTenant(db, { leads: 2 });
+  const deps = fakeDeps({ db, now: () => new Date('2026-12-15T06:00:00Z') });
+  const app = buildServer(deps, { checkReplies: true });
+  const headers = { authorization: `Bearer ${deps.fake.signIn(s.supervisorId)}`, 'x-tenant-id': s.tenantId };
+  const [cal] = await db.query<{ id: string }>(`insert into calendars (tenant_id, name, timezone, slot_minutes, capacity) values ($1, 'One seat', 'Asia/Kolkata', 60, 1) returning id`, [s.tenantId]);
+  const add = async (lead: string, status: string) => (await db.query<{ id: string }>(
+    `insert into appointments (tenant_id, calendar_id, lead_id, starts_at, party_size, status) values ($1, $2, $3, '2026-12-16T04:30:00Z', 1, $4) returning id`, [s.tenantId, cal!.id, lead, status]))[0]!.id;
+  const canceled = await add(s.leadIds[0]!, 'canceled');
+  const other = await add(s.leadIds[1]!, 'confirmed');
+  const back = () => app.inject({ method: 'PATCH', url: `/api/v1/appointments/${canceled}`, headers, payload: { status: 'confirmed' } });
+  assert.equal((await back()).statusCode, 409);
+  await db.query(`update appointments set status = 'canceled' where id = $1`, [other]);
+  assert.equal((await back()).statusCode, 200);
+  const far = await app.inject({ method: 'GET', url: `/api/v1/calendars/${cal!.id}/slots?from=2026-01-01T00:00:00Z&to=9999-01-01T00:00:00Z`, headers });
+  assert.equal(far.statusCode, 422);
+});

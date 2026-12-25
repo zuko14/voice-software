@@ -92,7 +92,7 @@ export function HoursSettings() {
 
       <QueryState q={q}>
         {(b) => (
-          <form className="pane stack" style={{ padding: 16 }} onSubmit={onSubmit}>
+          <form className="pane stack" style={{ padding: 'var(--pad)' }} onSubmit={onSubmit}>
             <p className="small quiet" style={{ margin: 0 }}>
               {s.settings.hours.timezone}: <strong>{b.timezone}</strong>
             </p>

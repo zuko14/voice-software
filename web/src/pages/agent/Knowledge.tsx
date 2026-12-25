@@ -54,7 +54,7 @@ function Ask({ id }: { id: string }) {
   const [q, setQ] = useState('');
   const ask = useMutation({ mutationFn: (text: string) => call('POST', `/api/v1/agents/${id}/search`, KnowledgeHits, { q: text, language: 'en-IN' }) });
   return (
-    <section className="pane stack" style={{ padding: 16 }} aria-label={b.ask.region}>
+    <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={b.ask.region}>
       <h2>{b.ask.title}</h2>
       <form className="row" style={{ alignItems: 'start' }} onSubmit={(e) => { e.preventDefault(); if (q.trim()) ask.mutate(q.trim()); }}>
         <div style={{ flex: '1 1 240px' }}><Field label={b.ask.label} help={b.ask.help} value={q} onChange={(e) => setQ(e.target.value)} /></div>
@@ -145,7 +145,7 @@ export function KnowledgePage() {
       <ErrorLine error={error} />
       <QueryState q={docs}>
         {(d) => (
-          <section className="pane stack" style={{ padding: 16 }} aria-label={b.sources}>
+          <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={b.sources}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <h2>{b.sources}</h2>
               <Button onClick={() => setAdd(add ?? { title: '', kind: 'pdf' })}>{b.add}</Button>
@@ -181,13 +181,13 @@ export function KnowledgePage() {
           return (
             <>
               {clash.map(({ topic, items }) => (
-                <section key={topic} className="pane stack" style={{ padding: 16 }} aria-label={b.clash.region}>
+                <section key={topic} className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={b.clash.region}>
                   <h2>{b.clash.title(topic.replaceAll('_', ' '))}</h2>
                   <p className="quiet" style={{ margin: 0 }}>{b.clash.line}</p>
                   <div className="brain-cols">{items.map((c) => <ClashCard key={c.id} c={c} doc={docOf(c)} busy={choose.isPending} onUse={(keep) => choose.mutate({ keep, others: items.filter((o) => o !== keep) })} />)}</div>
                 </section>
               ))}
-              <section className="pane stack" style={{ padding: 16 }} aria-label={b.tray.title}>
+              <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={b.tray.title}>
                 <h2 tabIndex={-1}>{b.tray.title}</h2>
                 {tray.length === 0 ? <p className="quiet" style={{ margin: 0 }}>{b.tray.done}</p> : (
                   <>
@@ -200,7 +200,7 @@ export function KnowledgePage() {
                 {CLASSES.map((k) => {
                   const mine = all.filter((c) => c.approved_at && c.class === k);
                   return (
-                    <section key={k} className="pane stack" style={{ padding: 16 }} aria-label={b.classes[k]}>
+                    <section key={k} className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={b.classes[k]}>
                       <h2>{b.classes[k]}</h2>
                       {mine.length === 0 ? <p className="quiet" style={{ margin: 0 }}>{b.empty}</p> : <div className="stack">{mine.map((c) => <LiveCard key={c.id} c={c} doc={docOf(c)} onEdit={setEditing} onRemove={(x) => setRemoving({ chunk: x })} />)}</div>}
                     </section>

@@ -40,7 +40,7 @@ export function AddKnowledge({ agentId, start, onDone }: { agentId: string; star
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['documents', agentId] }); onDone(); },
   });
   return (
-    <form className="pane stack" style={{ padding: 16 }} aria-label={b.add} onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
+    <form className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={b.add} onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
       <SelectField label={b.adding} value={kind} onChange={(e) => setKind(e.target.value as Kind)}>{(['pdf', 'url', 'text'] as const).map((k) => <option key={k} value={k}>{b.kinds[k]}</option>)}</SelectField>
       {kind === 'pdf' && <Field label={b.file} type="file" accept="application/pdf" required onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); if (f && !title) setTitle(f.name); }} />}
       <Field label={b.docTitle} value={title} required={kind !== 'pdf'} onChange={(e) => setTitle(e.target.value)} />

@@ -391,6 +391,49 @@ export async function eraseLead(deps: Deps, tenantId: string, leadId: string): P
       }
     }
 
+    if (allCallIds.length > 0) {
+      // A test call made from a real call is the person's own words, and so is every replay of it.
+      const goldens = await tx.query<{ id: string }>(
+        `delete from public.golden_calls where tenant_id = $1 and source_call_id = any($2::uuid[]) returning id`,
+        [tenantId, allCallIds],
+      );
+      if (goldens.length > 0) {
+        await tx.query(
+          `update public.regression_runs r
+              set results = (
+                select coalesce(jsonb_agg(case when x->>'golden_id' = any($2::text[]) then x || '{"transcript":[],"violations":[]}'::jsonb else x end order by n), '[]'::jsonb)
+                  from jsonb_array_elements(r.results) with ordinality as t(x, n)
+              )
+            where r.tenant_id = $1
+              and jsonb_typeof(r.results) = 'array'
+              and exists (select 1 from jsonb_array_elements(r.results) x where x->>'golden_id' = any($2::text[]))`,
+          [tenantId, goldens.map((g) => g.id)],
+        );
+      }
+      // Suggestions and groups made from these calls may quote them.
+      const proposals = await tx.query<{ id: string; title: string; rationale: string; patch: unknown }>(
+        `select p.id, p.title, p.rationale, p.patch
+           from public.improvement_proposals p
+          where p.tenant_id = $1
+            and p.cluster_id in (select cluster_id from public.failure_cluster_items where tenant_id = $1 and call_id = any($2::uuid[]))`,
+        [tenantId, allCallIds],
+      );
+      for (const p of proposals) {
+        const next = [scrub(p.title), scrub(p.rationale), JSON.stringify(scrubJsonValue(p.patch, scrub))];
+        if (next[0] !== p.title || next[1] !== p.rationale || next[2] !== JSON.stringify(p.patch)) {
+          await tx.query(`update public.improvement_proposals set title = $2, rationale = $3, patch = $4::jsonb where id = $1`, [p.id, ...next]);
+        }
+      }
+      const clusters = await tx.query<{ id: string; topic: string }>(
+        `select id, topic from public.failure_clusters
+          where tenant_id = $1 and id in (select cluster_id from public.failure_cluster_items where tenant_id = $1 and call_id = any($2::uuid[]))`,
+        [tenantId, allCallIds],
+      );
+      for (const k of clusters) {
+        if (scrub(k.topic) !== k.topic) await tx.query(`update public.failure_clusters set topic = $2 where id = $1`, [k.id, scrub(k.topic)]);
+      }
+    }
+
     if (allCallIds.length > 0 || realPhone) {
       await tx.query(
         `update public.failure_cluster_items

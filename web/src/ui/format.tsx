@@ -1,9 +1,9 @@
 const IN = 'en-IN'; // lakh and crore digit groups: 1,25,000
 
-/** Whole paise to rupees: ₹1,25,000 or ₹1,250.50. Money a client pays is always whole paise (rule 19). */
+/** Whole paise to rupees: ₹1,25,000 or ₹1,250.50, a loss as −₹3,140. Money a client pays is always whole paise (rule 19). */
 export function formatMoney(paise: number): string {
   const rupees = paise / 100;
-  return '₹' + rupees.toLocaleString(IN, { minimumFractionDigits: paise % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 });
+  return (paise < 0 ? '−₹' : '₹') + Math.abs(rupees).toLocaleString(IN, { minimumFractionDigits: paise % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 });
 }
 
 /** +919876543210 to "+91 98765 43210"; masked keeps only the last four digits. Other countries are shown as given. */

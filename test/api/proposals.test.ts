@@ -371,3 +371,15 @@ test('reject dismisses cluster and rollback restores base version or stops canar
   const [promProp] = await db.query<{ status: string }>(`select status from improvement_proposals where id = $1`, [prom.proposalId]);
   assert.equal(promProp!.status, 'rolled_back');
 });
+
+test('undoing an old change is refused when a newer version is live, so nobody loses the newer version', async () => {
+  const p = await makeProposalScenario();
+  await req(p.tenantId, p.adminId, 'POST', `/api/v1/proposals/${p.proposalId}/decision`, { action: 'approve', rollout: 'full' });
+  const [v] = await db.query<{ id: string }>(
+    `insert into agent_versions(tenant_id, agent_id, version, status, spec, spec_hash, source)
+     select tenant_id, agent_id, max(version) + 1, 'published', (array_agg(spec))[1], 'h-newer', 'human' from agent_versions where agent_id = $1 group by 1, 2 returning id`, [p.agentId]);
+  await db.query(`update agents set live_version_id = $2 where id = $1`, [p.agentId, v!.id]);
+  const r = await req(p.tenantId, p.adminId, 'POST', `/api/v1/proposals/${p.proposalId}/decision`, { action: 'rollback', reason: 'Undo change' });
+  assert.equal(r.statusCode, 409);
+  assert.equal((await db.query<{ v: string }>(`select live_version_id as v from agents where id = $1`, [p.agentId]))[0]!.v, v!.id);
+});

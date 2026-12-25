@@ -323,7 +323,7 @@ export function CampaignNewPage() {
           <h1>{c.form.title}</h1>
           <Link className="btn" to="/app/campaigns">{c.back}</Link>
         </div>
-        <section className="pane" style={{ padding: 16 }}>
+        <section className="pane" style={{ padding: 'var(--pad)' }}>
           <p className="quiet" style={{ margin: 0 }}>{t.errors.noAccess}</p>
         </section>
       </div>
@@ -339,11 +339,11 @@ export function CampaignNewPage() {
 
       <div className="studio">
         <div className="stack">
-          <section className="pane stack" style={{ padding: 16 }}>
+          <section className="pane stack" style={{ padding: 'var(--pad)' }}>
             <Field label={c.form.name} value={name} onChange={(e) => setName(e.target.value)} />
           </section>
 
-          <section className="pane stack" style={{ padding: 16 }}>
+          <section className="pane stack" style={{ padding: 'var(--pad)' }}>
             <h2>{c.form.who}</h2>
             <p className="quiet small" style={{ margin: 0 }}>{c.form.whoHelp}</p>
             {readyBatches.length === 0 ? (
@@ -411,7 +411,7 @@ export function CampaignNewPage() {
             </fieldset>
           </section>
 
-          <section className="pane stack" style={{ padding: 16 }}>
+          <section className="pane stack" style={{ padding: 'var(--pad)' }}>
             <h2>{c.form.what}</h2>
             {outboundAgents.length === 0 ? (
               <p className="quiet small" style={{ margin: 0 }}>
@@ -459,7 +459,7 @@ export function CampaignNewPage() {
             )}
           </section>
 
-          <section className="pane stack" style={{ padding: 16 }}>
+          <section className="pane stack" style={{ padding: 'var(--pad)' }}>
             <h2>{c.form.from}</h2>
             {activeNumbers.length === 0 ? (
               <p className="quiet small" style={{ margin: 0 }}>{c.form.noNumbers}</p>
@@ -474,7 +474,7 @@ export function CampaignNewPage() {
             )}
           </section>
 
-          <section className="pane stack" style={{ padding: 16 }}>
+          <section className="pane stack" style={{ padding: 'var(--pad)' }}>
             <h2>{c.form.when}</h2>
             <div className="grid">
               <Field label={c.form.startHour} type="time" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />
@@ -518,7 +518,7 @@ export function CampaignNewPage() {
             </SelectField>
           </section>
 
-          <section className="pane stack" style={{ padding: 16 }}>
+          <section className="pane stack" style={{ padding: 'var(--pad)' }}>
             <h2>{c.form.pace}</h2>
             <Check
               type="checkbox"

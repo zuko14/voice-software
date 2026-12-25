@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { safeEqual } from '../lib/crypto.ts';
+import { gatewayGaveUp, neverSent } from '../lib/http.ts';
 
 /**
  * Meta WhatsApp Cloud API adapter (V-13, verified against live Meta Graph API docs on 2026-12-14).
@@ -9,12 +10,14 @@ import { safeEqual } from '../lib/crypto.ts';
  */
 export const GRAPH_API_VERSION = 'v22.0';
 const DEFAULT_TIMEOUT_MS = 8000;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export type WhatsAppSendResult =
   | { ok: true; providerMessageId: string }
-  | { ok: false; notOnWhatsApp: boolean; retryable: boolean; error: string };
+  | { ok: false; notOnWhatsApp: boolean; retryable: boolean; maybeSent: boolean; error: string }; // maybeSent: no clear answer, so a second try could reach the customer twice
 
 export type WhatsAppStatusUpdate = {
+  ref: string | null; // our own message id, when we sent one along
   providerMessageId: string;
   phoneNumberId: string | null;
   status: 'sent' | 'delivered' | 'read' | 'failed';
@@ -63,7 +66,8 @@ async function postWhatsAppMessage(
     return {
       ok: false,
       notOnWhatsApp: false,
-      retryable: true,
+      retryable: neverSent(err),
+      maybeSent: !neverSent(err),
       error: err instanceof Error ? err.message : 'whatsapp_network_error',
     };
   }
@@ -82,7 +86,7 @@ async function postWhatsAppMessage(
       ? ((msgs[0] as { id: string }).id)
       : '';
     if (!id) {
-      return { ok: false, notOnWhatsApp: false, retryable: false, error: 'Meta returned no message id' };
+      return { ok: false, notOnWhatsApp: false, retryable: false, maybeSent: true, error: 'Meta returned no message id' };
     }
     return { ok: true, providerMessageId: id };
   }
@@ -91,8 +95,9 @@ async function postWhatsAppMessage(
   const code = typeof errObj.code === 'number' ? errObj.code : undefined;
   const message = typeof errObj.message === 'string' && errObj.message ? errObj.message : `WhatsApp HTTP ${res.status}`;
   const notOnWhatsApp = isNotOnWhatsAppCode(code, message);
-  const retryable = !notOnWhatsApp && (res.status === 429 || res.status >= 500 || code === 130429 || code === 80007);
-  return { ok: false, notOnWhatsApp, retryable, error: message.slice(0, 500) };
+  const maybeSent = !parsed?.error && gatewayGaveUp(res.status);
+  const retryable = !notOnWhatsApp && !maybeSent && (res.status === 429 || res.status >= 500 || code === 130429 || code === 80007);
+  return { ok: false, notOnWhatsApp, retryable, maybeSent, error: message.slice(0, 500) };
 }
 
 export async function sendWhatsAppTemplate(
@@ -103,6 +108,7 @@ export async function sendWhatsAppTemplate(
     templateName: string;
     language: string;
     variables: string[];
+    ref?: string;
   },
   opts: { fetchFn?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<WhatsAppSendResult> {
@@ -110,6 +116,7 @@ export async function sendWhatsAppTemplate(
     messaging_product: 'whatsapp',
     to: o.toE164.replace(/^\+/, ''),
     type: 'template',
+    ...(o.ref && { biz_opaque_callback_data: o.ref }), // comes back in every status event
     template: {
       name: o.templateName,
       language: { code: toMetaLangCode(o.language) },
@@ -176,13 +183,14 @@ export function parseWhatsAppStatuses(payload: unknown): WhatsAppStatusUpdate[] 
       const phoneNumberId = typeof val.metadata?.phone_number_id === 'string' ? val.metadata.phone_number_id : null;
       for (const st of val.statuses) {
         if (!st || typeof st !== 'object') continue;
-        const rec = st as { id?: unknown; status?: unknown; errors?: unknown[] };
+        const rec = st as { id?: unknown; status?: unknown; errors?: unknown[]; biz_opaque_callback_data?: unknown };
         if (typeof rec.id !== 'string' || typeof rec.status !== 'string') continue;
         if (rec.status !== 'sent' && rec.status !== 'delivered' && rec.status !== 'read' && rec.status !== 'failed') continue;
         const firstErr = Array.isArray(rec.errors) ? (rec.errors[0] as { code?: number; message?: string; title?: string } | undefined) : undefined;
         const errCode = typeof firstErr?.code === 'number' ? firstErr.code : undefined;
         const errMsg = [firstErr?.title, firstErr?.message].filter((x): x is string => typeof x === 'string' && x.length > 0).join(': ');
         out.push({
+          ref: typeof rec.biz_opaque_callback_data === 'string' && UUID.test(rec.biz_opaque_callback_data) ? rec.biz_opaque_callback_data : null,
           providerMessageId: rec.id,
           phoneNumberId,
           status: rec.status,

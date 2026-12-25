@@ -754,3 +754,28 @@ test('retryable WhatsApp error keeps credit charge without free-reply bug, avoid
   ]);
   assert.equal(missedForDnd.length, 0);
 });
+
+test('when WhatsApp is busy the answer already made is sent again: no second model call, no second booking; after the last try it is paid back', async () => {
+  const t = await setupChatTenant({ creditsPerChatReply: 3 });
+  const [lead] = await db.query<{ id: string; phone_e164: string }>(`select id, phone_e164 from leads where id = $1`, [t.leadIds[0]]);
+  const ask = (text: string, id: string) => onWhatsAppMessage(t.deps, { tenantId: t.tenantId, from: lead!.phone_e164, text, providerMessageId: id, at: t.deps.now() });
+  const left = async () => (await db.query<{ n: number }>(`select (monthly_left + extra_left)::int as n from subscriptions where tenant_id = $1`, [t.tenantId]))[0]!.n;
+  const down = (async () => new Response(JSON.stringify({ error: { message: 'busy' } }), { status: 503 })) as unknown as typeof fetch;
+  const before = await left();
+
+  await ask('what are your timings', 'wamid.outbox.1');
+  const [chat] = await db.query<{ id: string }>(`select id from chats where tenant_id = $1 and lead_id = $2`, [t.tenantId, lead!.id]);
+  t.deps.fake.llm.replies.push(turnReply({ parts: [{ text: 'We are open every evening.' }] }), turnReply({ parts: [{ text: 'A DIFFERENT ANSWER' }] }));
+  await assert.rejects(replyToChat(t.deps, chat!.id, { fetchFn: down }));
+  const calls = t.deps.fake.llm.calls.length;
+  const sent: string[] = [];
+  await replyToChat(t.deps, chat!.id, { fetchFn: (async (_u: string, i: RequestInit) => { sent.push(JSON.parse(String(i.body)).text.body); return new Response(JSON.stringify({ messages: [{ id: 'wamid.outbox.ok' }] }), { status: 200 }); }) as unknown as typeof fetch });
+  assert.deepEqual(sent, ['We are open every evening.']);
+  assert.equal(t.deps.fake.llm.calls.length, calls, 'the model is not asked twice');
+  assert.equal(before - (await left()), 3);
+
+  await ask('and on sundays', 'wamid.outbox.2');
+  await assert.rejects(replyToChat(t.deps, chat!.id, { fetchFn: down }));
+  await replyToChat(t.deps, chat!.id, { fetchFn: down, lastTry: true });
+  assert.equal(before - (await left()), 3, 'an answer nobody received is not paid for');
+});

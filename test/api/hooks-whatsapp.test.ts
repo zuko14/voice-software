@@ -1,3 +1,4 @@
+import { UNCONFIRMED } from '../../src/omni/messages.ts';
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { buildServer } from '../../src/api/server.ts';
@@ -170,7 +171,7 @@ test('WhatsApp webhook verifies challenge, checks tenant signature by message id
   // Charge its credit so async 131026 refund can be verified
   await db.query(`select app.consume_credits($1, 'whatsapp', 1, $2, true)`, [s.tenantId, msg!.id]);
 
-  const sendStatus = async (status: string, sigOverride?: string, errors?: Array<{ code: number; message: string }>) => {
+  const sendStatus = async (status: string, sigOverride?: string, errors?: Array<{ code: number; message: string }>, over: { id?: string; biz_opaque_callback_data?: string } = {}) => {
     const raw = JSON.stringify({
       object: 'whatsapp_business_account',
       entry: [
@@ -181,7 +182,7 @@ test('WhatsApp webhook verifies challenge, checks tenant signature by message id
               value: {
                 messaging_product: 'whatsapp',
                 metadata: { phone_number_id: '555555' },
-                statuses: [{ id: 'wamid.cb.1', status, timestamp: '1700000000', ...(errors ? { errors } : {}) }],
+                statuses: [{ id: 'wamid.cb.1', status, timestamp: '1700000000', ...(errors ? { errors } : {}), ...over }],
               },
             },
           ],
@@ -199,6 +200,17 @@ test('WhatsApp webhook verifies challenge, checks tenant signature by message id
 
   // Bad signature rejected
   assert.equal((await sendStatus('delivered', 'sha256=deadbeef')).statusCode, 401);
+
+  // The answer to our request got lost and the message was marked unconfirmed: the receipt names it by our own id
+  const [lost] = await db.query<{ id: string }>(
+    `insert into messages (tenant_id, template_id, lead_id, channel, to_e164, variables, status, error, idempotency_key)
+     values ($1, $2, $3, 'whatsapp', '+919876543210', '["Ananya"]'::jsonb, 'failed', $4, 'cb-key-lost') returning id`,
+    [s.tenantId, waTpl!.id, s.leadIds[0], UNCONFIRMED],
+  );
+  assert.equal((await sendStatus('delivered', undefined, undefined, { id: 'wamid.lost.1', biz_opaque_callback_data: lost!.id })).statusCode, 200);
+  assert.deepEqual((await db.query(`select status, error, provider_message_id from messages where id = $1`, [lost!.id]))[0], { status: 'delivered', error: null, provider_message_id: 'wamid.lost.1' });
+  assert.equal((await sendStatus('read', undefined, undefined, { id: 'wamid.lost.1' })).statusCode, 200);
+  assert.equal((await db.query<{ status: string }>(`select status from messages where id = $1`, [lost!.id]))[0]!.status, 'read');
 
   // Delivered -> read -> late 'sent' does NOT downgrade read back to sent
   assert.equal((await sendStatus('delivered')).statusCode, 200);
@@ -254,4 +266,23 @@ test('WhatsApp webhook verifies challenge, checks tenant signature by message id
     [s.tenantId, `refund:whatsapp:${msg2!.id}`],
   );
   assert.equal(refundRow?.credits, 1);
+});
+
+test('another client that typed the same phone_number_id, or a secret we cannot read, does not block the real owner of the number', async () => {
+  const [squatter, broken, owner] = [await seedTenant(db), await seedTenant(db), await seedTenant(db, { leads: 1 })];
+  const deps = fakeDeps({ db });
+  const secret = (app_secret: string) => encrypt(JSON.stringify({ phone_number_id: '777000777', access_token: 'tok', app_secret }), deps.env.ENCRYPTION_KEY);
+  await db.query(`insert into secrets (tenant_id, kind, ciphertext) values ($1, 'whatsapp_cloud', $2), ($3, 'whatsapp_cloud', 'v1:not-readable'), ($4, 'whatsapp_cloud', $5)`,
+    [squatter.tenantId, secret('wrong'), broken.tenantId, owner.tenantId, secret('right')]);
+  await db.query(`update tenant_limits set features = array_append(features, 'whatsapp_chat') where tenant_id = $1`, [owner.tenantId]);
+  await db.query(`update phone_numbers set inbound_agent_id = $1 where id = $2`, [owner.agentId, owner.numberId]);
+  const app = buildServer(deps, { checkReplies: true });
+  const post = (key: string) => {
+    const raw = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '777000777' }, messages: [{ id: `wamid.sq.${key}`, from: '919812312312', type: 'text', text: { body: 'stop' } }] } }] }] });
+    return app.inject({ method: 'POST', url: '/hooks/whatsapp', headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${hmacHex(key, raw)}` }, payload: raw });
+  };
+  assert.equal((await post('right')).statusCode, 200);
+  const dnc = await db.query<{ tenant_id: string }>(`select tenant_id from dnc_registry where phone_e164 = '+919812312312'`);
+  assert.deepEqual(dnc.map((r) => r.tenant_id), [owner.tenantId]);
+  assert.equal((await post('forged')).statusCode, 401);
 });

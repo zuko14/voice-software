@@ -81,6 +81,7 @@ export function fakeDeps(over: Partial<Deps> = {}) {
       put: async (b, p, data, mime) => { files.set(`${b}/${p}`, { data, mime }); },
       get: async (b, p) => files.get(`${b}/${p}`)?.data ?? null,
       remove: async (b, ps) => { for (const p of ps) files.delete(`${b}/${p}`); },
+      list: async (b, dir) => [...files.keys()].filter((k) => k.startsWith(`${b}/${dir}/`)).map((k) => k.slice(b.length + dir.length + 2)),
     },
     realtime: { broadcast: (topic, event, payload) => { fake.realtime.push({ topic, event, payload }); } },
     auth: {

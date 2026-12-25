@@ -13,6 +13,7 @@ export interface Storage {
   put(b: Bucket, path: string, data: Buffer, mime: string): Promise<void>;
   get(b: Bucket, path: string): Promise<Buffer | null>;
   remove(b: Bucket, paths: string[]): Promise<void>;
+  list(b: Bucket, folder: string): Promise<string[]>; // file names, at most 1000
 }
 export interface Realtime { broadcast(topic: string, event: string, payload: unknown): void } // never throws, never waited for
 export interface AuthAdmin {

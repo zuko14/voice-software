@@ -10,7 +10,7 @@ export const SR_COOLDOWN_MS = 5000; // Screen readers hear at most one update ev
 
 let globalLastSrAt = 0;
 
-type ThemeColors = { lamp: string; reef: string; quiet: string; text: string };
+type ThemeColors = { person: string; agent: string; quiet: string; text: string };
 let cachedColors: ThemeColors | null = null;
 let themeObserverStarted = false;
 
@@ -18,8 +18,8 @@ function readThemeColors(el: Element): ThemeColors {
   if (cachedColors) return cachedColors;
   const cs = getComputedStyle(el);
   cachedColors = {
-    lamp: cs.getPropertyValue('--lamp').trim() || 'currentColor',
-    reef: cs.getPropertyValue('--reef').trim() || 'currentColor',
+    person: cs.getPropertyValue('--gold').trim() || 'currentColor',
+    agent: cs.getPropertyValue('--accent').trim() || 'currentColor',
     quiet: cs.getPropertyValue('--quiet').trim() || 'currentColor',
     text: cs.getPropertyValue('--text').trim() || 'currentColor',
   };
@@ -109,7 +109,7 @@ export function turnsToVoiceSegments(
 }
 
 /**
- * The horizontal voice thread: customer above in `--lamp`, agent below in `--reef`, silence is the bare thread.
+ * The horizontal voice thread: customer above in champagne (`--gold`), agent below in sapphire (`--accent`), silence is the bare thread.
  * Contract: doc 08 §6.
  */
 export function VoiceLine(props: {
@@ -217,7 +217,7 @@ export function VoiceLine(props: {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    const { lamp, reef, quiet, text } = readThemeColors(canvas);
+    const { person, agent, quiet, text } = readThemeColors(canvas);
     const midY = height / 2;
     const maxAmp = Math.max(6, midY - 4);
 
@@ -237,7 +237,7 @@ export function VoiceLine(props: {
       const segDur = Math.max(100, seg.end_ms - seg.start_ms);
       const peaks = seg.peaks.length > 0 ? seg.peaks : [0.35];
       const bucketMs = segDur / peaks.length;
-      ctx.fillStyle = seg.who === 'customer' ? lamp : reef;
+      ctx.fillStyle = seg.who === 'customer' ? person : agent;
 
       for (let i = 0; i < peaks.length; i++) {
         const p = clamp(peaks[i] ?? 0, 0, 1);
@@ -247,7 +247,9 @@ export function VoiceLine(props: {
         const barW = Math.max(2, Math.min(6, x1 - x0 - 1));
         const barH = Math.max(2, p * maxAmp);
         const y = seg.who === 'customer' ? midY - barH : midY + 1;
-        ctx.fillRect(x0, y, barW, barH);
+        ctx.beginPath();
+        ctx.roundRect(x0, y, barW, barH, Math.min(1.5, barW / 2));
+        ctx.fill();
       }
     }
 

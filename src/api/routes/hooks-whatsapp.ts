@@ -3,7 +3,8 @@ import { giveBack } from '../../billing/credits.ts';
 import { decrypt, hmacHex, safeEqual } from '../../lib/crypto.ts';
 import type { Env } from '../../lib/env.ts';
 import { AppError } from '../../lib/errors.ts';
-import { fallbackToSms } from '../../omni/messages.ts';
+import { log } from '../../lib/log.ts';
+import { fallbackToSms, UNCONFIRMED } from '../../omni/messages.ts';
 import { onWhatsAppMessage } from '../../omni/chat.ts';
 import { parseWhatsAppMessages, parseWhatsAppStatuses, verifyWhatsAppSignature } from '../../omni/whatsapp.ts';
 
@@ -85,13 +86,19 @@ export function whatsappHookRoutes(
           const rows = await deps.db.query<{ tenant_id: string; ciphertext: string }>(
             `select tenant_id, ciphertext from public.secrets where kind = 'whatsapp_cloud'`,
           );
-          allWaSecrets = rows.map((r) => {
-            const secret = JSON.parse(decrypt(r.ciphertext, deps.env.ENCRYPTION_KEY)) as WhatsAppSecret;
-            secretCache.set(r.tenant_id, secret);
-            return { tenant_id: r.tenant_id, secret };
+          allWaSecrets = rows.flatMap((r) => {
+            try {
+              return [{ tenant_id: r.tenant_id, secret: JSON.parse(decrypt(r.ciphertext, deps.env.ENCRYPTION_KEY)) as WhatsAppSecret }];
+            } catch (err) { // one client's broken secret must not stop the messages of all the others
+              log.error({ tenantId: r.tenant_id, err: String(err) }, 'whatsapp_secret_unreadable');
+              return [];
+            }
           });
         }
-        const match = allWaSecrets.find((x) => x.secret.phone_number_id === phoneNumberId);
+        // Any client can type any phone_number_id: the one whose app secret signed this request is the owner.
+        const claims = allWaSecrets.filter((x) => x.secret.phone_number_id === phoneNumberId);
+        const match = claims.find((x) => verifyWhatsAppSignature(envelope.raw, sigHeader, x.secret.app_secret)) ?? claims[0];
+        if (match) secretCache.set(match.tenant_id, match.secret);
         return match?.tenant_id ?? null;
       }
 
@@ -125,19 +132,20 @@ export function whatsappHookRoutes(
           }>(
             `select id, tenant_id, template_id, call_id, lead_id, to_e164, variables, status
              from public.messages
-             where provider_message_id = $1`,
-            [st.providerMessageId],
+             where provider_message_id = $1 or (id = $2::uuid and provider_message_id is null and channel = 'whatsapp')
+             order by (provider_message_id is not null) desc limit 1`,
+            [st.providerMessageId, st.ref],
           );
           if (!msg) continue;
 
           await verifyTenantSig(msg.tenant_id);
 
           if (st.status === 'failed') {
-            if (msg.status !== 'failed' && msg.status !== 'read') {
-              await deps.db.query(
-                `update public.messages set status = 'failed', error = $2 where id = $1`,
-                [msg.id, st.error ?? 'Delivery failed'],
-              );
+            const failed = await deps.db.query( // Meta sends the same event more than once, also at the same moment
+              `update public.messages set status = 'failed', error = $2 where id = $1 and status not in ('failed', 'read') returning id`,
+              [msg.id, st.error ?? 'Delivery failed'],
+            );
+            if (failed.length > 0) {
               await giveBack(deps.db, { tenantId: msg.tenant_id, kind: 'whatsapp', ref: msg.id });
               if (st.notOnWhatsApp) {
                 await fallbackToSms(
@@ -158,11 +166,17 @@ export function whatsappHookRoutes(
             continue;
           }
 
+          // The answer to our request got lost, but the message did go out: the receipt says so.
+          await deps.db.query(
+            `update public.messages set provider_message_id = $2, status = $3, error = null
+             where id = $1 and provider_message_id is null and (status = 'queued' or (status = 'failed' and error = $4))`,
+            [msg.id, st.providerMessageId, st.status, UNCONFIRMED],
+          );
           if (msg.status === 'failed') continue;
           const curRank = STATUS_RANK[msg.status];
           const nextRank = STATUS_RANK[st.status];
           if (nextRank > curRank) {
-            await deps.db.query(`update public.messages set status = $2 where id = $1`, [msg.id, st.status]);
+            await deps.db.query(`update public.messages set status = $2 where id = $1 and status = $3`, [msg.id, st.status, msg.status]);
           }
         }
       }

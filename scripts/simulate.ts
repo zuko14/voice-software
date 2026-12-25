@@ -516,7 +516,7 @@ export async function runSimulation(opts: SimOptions): Promise<SimSummary> {
     const costs = { add() {}, async flush() {} };
     const { storage, realtime, auth } = opts.offline
       ? {
-          storage: { signUpload: async () => ({ url: '', expiresAt: new Date() }), signDownload: async () => '', put: async () => {}, get: async () => null, remove: async () => {} },
+          storage: { signUpload: async () => ({ url: '', expiresAt: new Date() }), signDownload: async () => '', put: async () => {}, get: async () => null, remove: async () => {}, list: async () => [] },
           realtime: { broadcast() {} },
           auth: { verify: async () => null, invite: async () => ({ userId: '', isNew: false }), setPassword: async () => {}, signOutEverywhere: async () => {} },
         }

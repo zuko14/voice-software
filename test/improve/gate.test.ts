@@ -642,3 +642,19 @@ test('skips improve.regress without paid calls when tenant lacks self_improvemen
   assert.equal(res, null);
   assert.equal(fake.calls.length, 0);
 });
+
+test('a suggestion rejected while it was being tested stays rejected', async () => {
+  for (const pass of [true, false]) {
+    const t = await seedProposalScenario();
+    const deps = fakeDeps({ db });
+    let n = 0;
+    await regress(deps, t.proposalId, {
+      replayFn: (async (_d: unknown, o: { golden: { id: string }; arm: 'base' | 'candidate'; repeat: number }) => {
+        if (++n === 1) await db.query(`update improvement_proposals set status = 'rejected' where id = $1`, [t.proposalId]);
+        return { golden_id: o.golden.id, arm: o.arm, repeat: o.repeat, passed: pass || o.arm === 'base', failed_expectations: [], violations: [], score: 90, transcript: [] };
+      }) as never,
+    });
+    const [p] = await db.query<{ status: string }>(`select status from improvement_proposals where id = $1`, [t.proposalId]);
+    assert.equal(p!.status, 'rejected');
+  }
+});

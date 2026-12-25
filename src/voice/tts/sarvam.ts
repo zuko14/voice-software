@@ -4,7 +4,7 @@ const DEFAULT_URL = 'https://api.sarvam.ai/text-to-speech/stream';
 
 export function createSarvamTts(
   apiKey: string,
-  o: { url?: string; fetchFn?: typeof fetch; onAccepted?: (chars: number) => void } = {},
+  o: { url?: string; fetchFn?: typeof fetch; onAccepted?: (chars: number) => void; stallMs?: number } = {},
 ): Tts {
   const url = o.url ?? DEFAULT_URL;
   const fetchFn = o.fetchFn ?? fetch;
@@ -29,5 +29,6 @@ export function createSarvamTts(
       signal: r.signal,
       fetchFn,
       onAccepted: () => o.onAccepted?.(r.text.length),
+      stallMs: o.stallMs,
     });
 }

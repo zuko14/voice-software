@@ -85,11 +85,11 @@ const STATES: { name: string; s: Summary; text: string | RegExp; role: 'status' 
   { name: 'invoice open', s: PAST_DUE, text: 'Your December invoice is open, so new monthly credits are waiting. Extra credits still work.', role: 'status', button: false },
 ];
 for (const st of STATES) {
-  for (const theme of ['night', 'day'] as const) {
+  for (const theme of ['dark', 'light'] as const) {
     for (const [screen, width, height] of [['desktop', 1280, 800], ['360 px', 360, 740]] as const) {
       test(`state "${st.name}" reads right and fits, ${theme}, ${screen}`, async ({ page }, info) => {
         await page.setViewportSize({ width, height });
-        await page.emulateMedia({ colorScheme: theme === 'day' ? 'light' : 'dark' });
+        await page.addInitScript((v) => localStorage.setItem('theme', v), theme);
         const f = fake(st.name === 'granted' ? ASKED : st.s);
         const rt = await clientIn(page, f);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);

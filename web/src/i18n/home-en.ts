@@ -17,6 +17,9 @@ export const homeText = {
           : `${callbacks.toLocaleString('en-IN')} want a callback`;
       return `${callsPart}. ${talkedPart}. ${bookedPart}. ${cbPart}.`;
     },
+    dayLine: (rows: string) => `Calls today by hour. ${rows}`,
+    hourTip: (at: string, called: number, reached: number) => `${at}: ${called.toLocaleString('en-IN')} called, ${reached.toLocaleString('en-IN')} reached`,
+    called: 'Called', reached: 'Reached', talked: 'Talked', booked: 'Booked', perBooking: 'Credits per booking', thisWeek: 'This week', lastWeek: 'Last week',
     needsYouTitle: 'What needs you',
     needsYouEmpty: 'Nothing needs your attention right now.',
     pauseReasons: {

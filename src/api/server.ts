@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { PublicConfig } from '../contracts/api.ts';
 import type { Deps } from '../lib/deps.ts';
 import { AppError } from '../lib/errors.ts';
-import type { safeFetch } from '../lib/http.ts';
+import { TRUSTED_PROXIES, type safeFetch } from '../lib/http.ts';
 import { log } from '../lib/log.ts';
 import { route } from './route.ts';
 import { actionRoutes } from './routes/actions.ts';
@@ -73,7 +73,7 @@ function sendError(req: FastifyRequest, reply: FastifyReply, e: AppError) {
 }
 
 export function buildServer(deps: Deps, o: { webDist?: string; checkReplies?: boolean; ttsFetch?: typeof fetch; metaFetch?: MetaFetchFn; msgFetch?: typeof fetch; waVerifyToken?: string; webhookFetch?: typeof safeFetch; actionFetch?: typeof safeFetch } = {}): FastifyInstance {
-  const app = Fastify({ logger: false, trustProxy: true, genReqId: () => randomUUID() });
+  const app = Fastify({ logger: false, trustProxy: TRUSTED_PROXIES, genReqId: () => randomUUID() });
   app.decorate('api', { deps, checkReplies: o.checkReplies ?? false, hits: new Map() });
   app.decorateRequest('userId', '');
 

@@ -96,10 +96,10 @@ export const s = {
       invite: 'Invite person',
       rolesTitle: 'What each role can do',
       roles: {
-        admin: 'Admin — Can change agents, team, billing, and all settings.',
-        supervisor: 'Supervisor — Can watch live calls, step in, upload leads, and run campaigns.',
-        telecaller: 'Telecaller — Can take transferred calls and follow up on assigned leads.',
-        viewer: 'Viewer — Can view reports and bookings with customer phone numbers masked.',
+        admin: 'Admin. Can change agents, team, billing, and all settings.',
+        supervisor: 'Supervisor. Can watch live calls, step in, upload leads, and run campaigns.',
+        telecaller: 'Telecaller. Can take transferred calls and follow up on assigned leads.',
+        viewer: 'Viewer. Can view reports and bookings with customer phone numbers masked.',
       },
       roleLabels: {
         admin: 'Admin',

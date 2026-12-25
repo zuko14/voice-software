@@ -252,7 +252,7 @@ export function chatRoutes(app: FastifyInstance, o: { fetchFn?: typeof fetch } =
         { fetchFn: o.fetchFn },
       );
       if (!res.ok) {
-        throw new AppError('provider_error', res.error);
+        throw new AppError('provider_error', res.maybeSent ? 'WhatsApp did not answer in time, so your message may have arrived. Check with the customer before you send it again.' : res.error);
       }
 
       await c.deps.db.tx(async (tx) => {

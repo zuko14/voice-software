@@ -1,6 +1,7 @@
 import { PlivoCallCreated, PlivoCallRecord } from '../contracts/plivo.ts';
 import type { Deps, Telephony } from '../lib/deps.ts';
 import { AppError } from '../lib/errors.ts';
+import { neverSent } from '../lib/http.ts';
 import { plivoLogin } from './accounts.ts';
 
 export type { Telephony };
@@ -27,11 +28,6 @@ function parseRetryAfter(header: string | null): number {
   return Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : DEFAULT_RETRY_MS;
 }
 
-function isTimeoutError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  return err.name === 'TimeoutError' || err.name === 'AbortError';
-}
-
 export function createPlivo(
   deps: Deps,
   opts: { baseUrl?: string; fetchFn?: typeof fetch; timeoutMs?: number } = {},
@@ -45,7 +41,7 @@ export function createPlivo(
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     body: unknown,
-    o: { allow404?: boolean; timeoutIsMaybePlaced?: boolean } = {},
+    o: { allow404?: boolean; places?: boolean } = {},
   ): Promise<{ status: number; data: unknown }> {
     const { authId, authToken } = await plivoLogin(deps, accountId);
     const auth = Buffer.from(`${authId}:${authToken}`).toString('base64');
@@ -63,10 +59,8 @@ export function createPlivo(
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
-      if (isTimeoutError(err)) {
-        throw new ProviderBusy('plivo request timed out', { retryAfterMs: DEFAULT_RETRY_MS, maybePlaced: o.timeoutIsMaybePlaced ?? false });
-      }
-      throw new ProviderBusy('plivo network error', { retryAfterMs: DEFAULT_RETRY_MS, maybePlaced: false });
+      const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      throw new ProviderBusy(timedOut ? 'plivo request timed out' : 'plivo network error', { maybePlaced: Boolean(o.places) && !neverSent(err) });
     }
 
     if (res.status === 404 && o.allow404) {
@@ -76,7 +70,9 @@ export function createPlivo(
 
     const text = await res.text().catch(() => '');
     if (res.ok) {
-      return { status: res.status, data: text ? JSON.parse(text) : null };
+      let data: unknown = null;
+      try { data = text ? JSON.parse(text) : null; } catch { /* the caller's schema refuses null */ }
+      return { status: res.status, data };
     }
 
     if (res.status === 403 && /concurrency/i.test(text)) {
@@ -85,7 +81,7 @@ export function createPlivo(
     if (res.status === 429 || res.status >= 500) {
       throw new ProviderBusy(`plivo ${res.status}`, {
         retryAfterMs: parseRetryAfter(res.headers.get('retry-after')),
-        maybePlaced: false,
+        maybePlaced: Boolean(o.places) && res.status >= 500,
       });
     }
     if (res.status === 401) {
@@ -119,9 +115,10 @@ export function createPlivo(
         payload.machine_detection_time = 5000;
       }
 
-      const { data } = await request(accountId, 'POST', '', payload, { timeoutIsMaybePlaced: true });
-      const parsed = PlivoCallCreated.parse(data);
-      return { requestUuid: parsed.request_uuid };
+      const { data } = await request(accountId, 'POST', '', payload, { places: true });
+      const parsed = PlivoCallCreated.safeParse(data);
+      if (!parsed.success) throw new ProviderBusy('plivo accepted the call with an answer we cannot read', { maybePlaced: true });
+      return { requestUuid: parsed.data.request_uuid };
     },
 
     async hangUp(accountId, callUuid) {

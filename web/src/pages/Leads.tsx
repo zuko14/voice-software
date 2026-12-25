@@ -101,7 +101,7 @@ export function LeadsPage() {
 
       {adding && <AddLeads onDone={() => setAdding(false)} />}
 
-      <section className="pane stack" style={{ padding: 16 }} aria-label={l.batches.title}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={l.batches.title}>
         <h2>{l.batches.title}</h2>
         {dlError && <p role="alert" className="notice" style={{ margin: 0 }}>{dlError}</p>}
         <QueryState q={batches} isEmpty={(d) => d.items.length === 0} empty={<p className="quiet" style={{ margin: 0 }}>{l.batches.empty}</p>}>
@@ -153,7 +153,7 @@ export function LeadsPage() {
         </QueryState>
       </section>
 
-      <section className="pane stack" style={{ padding: 16 }} aria-label={l.list.title}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={l.list.title}>
         <h2>{l.list.title}</h2>
         <div className="grid">
           <Field label={l.list.search} value={qText} onChange={(e) => setQText(e.target.value)} />
@@ -192,7 +192,6 @@ export function LeadsPage() {
                       key: 'phone',
                       header: l.list.cols.phone,
                       cell: (r) => <Phone e164={r.phone_e164} />,
-                      numeric: true,
                     },
                     {
                       key: 'stage',

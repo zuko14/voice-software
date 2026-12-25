@@ -126,10 +126,14 @@ export function openRoutedStt(o: {
     });
   };
 
+  // Deepgram's "multi" covers English and Hindi, not Telugu or Tamil: without a known language the agent's first one is the best guess.
+  const langFor = (route: Route): Lang | 'auto' => route.fixedLang ?? (route.kind === 'nova' && currentLang === 'auto' ? o.spec.languages[0]! : currentLang);
+  let novaLang: Lang | 'auto' | null = null;
+  const replaced = new WeakSet<SttStream>();
+
   const openAttempt = (route: Route, wasReconnect: boolean, replayRolling: boolean) => {
     if (closedByCaller || terminalEmitted) return;
     const attemptNo = ++connNo;
-    const openedAt = Date.now();
     const breaker = breakerFor(route.provider);
     let settledBreaker = false;
     let costRecorded = false;
@@ -143,7 +147,8 @@ export function openRoutedStt(o: {
       recordCost(attemptNo, route, secs);
     };
 
-    const lang = route.fixedLang ?? currentLang;
+    const lang = langFor(route);
+    if (route.kind === 'nova') novaLang = lang;
     const stream = openers[route.kind]({
       model: route.model,
       lang,
@@ -161,12 +166,13 @@ export function openRoutedStt(o: {
         }
         if (e.type === 'closed') {
           finalizeCost();
+          if (streamRef && replaced.has(streamRef)) return; // closed by us for another language; its successor is already open
           if (current === streamRef) current = null;
 
           if (closedByCaller) {
             if (!settledBreaker) {
               settledBreaker = true;
-              breaker.ok(Date.now() - openedAt);
+              breaker.ok(null);
             }
             emitTerminalClosed(true);
             return;
@@ -209,7 +215,7 @@ export function openRoutedStt(o: {
 
         if (!settledBreaker) {
           settledBreaker = true;
-          breaker.ok(Date.now() - openedAt);
+          breaker.ok(null);
         }
         o.onEvent(e);
       },
@@ -251,6 +257,13 @@ export function openRoutedStt(o: {
       currentLang = l;
       if (closedByCaller || terminalEmitted) return;
       current?.setLanguage(l);
+      // Deepgram fixes the language when the stream opens, so a new language needs a new stream.
+      if (failedOver && failover.kind === 'nova' && current && langFor(failover) !== novaLang) {
+        const old = current;
+        replaced.add(old);
+        old.close();
+        openAttempt(failover, true, false);
+      }
     },
     close() {
       if (closedByCaller) return;

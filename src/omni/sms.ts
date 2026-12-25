@@ -6,12 +6,14 @@
  * deprecated for international/ILDO India routing, while domestic Indian gateways still accept optional
  * `dlt_entity_id` / `dlt_template_id`; include them when configured on the integration/template.
  */
+import { gatewayGaveUp, neverSent } from '../lib/http.ts';
+
 const PLIVO_BASE = 'https://api.plivo.com/v1/Account';
 const DEFAULT_TIMEOUT_MS = 8000;
 
 export type SmsSendResult =
   | { ok: true; providerMessageId: string }
-  | { ok: false; retryable: boolean; error: string };
+  | { ok: false; retryable: boolean; maybeSent: boolean; error: string }; // maybeSent: no clear answer, so a second try could reach the customer twice
 
 export async function sendPlivoSms(
   o: {
@@ -52,7 +54,8 @@ export async function sendPlivoSms(
   } catch (err) {
     return {
       ok: false,
-      retryable: true,
+      retryable: neverSent(err),
+      maybeSent: !neverSent(err),
       error: err instanceof Error ? err.message : 'plivo_sms_network_error',
     };
   }
@@ -69,7 +72,7 @@ export async function sendPlivoSms(
     const uuids = Array.isArray(parsed?.message_uuid) ? parsed.message_uuid : [];
     const id = typeof uuids[0] === 'string' ? uuids[0] : '';
     if (!id) {
-      return { ok: false, retryable: false, error: 'Plivo SMS returned no message_uuid' };
+      return { ok: false, retryable: false, maybeSent: true, error: 'Plivo SMS returned no message_uuid' };
     }
     return { ok: true, providerMessageId: id };
   }
@@ -77,7 +80,8 @@ export async function sendPlivoSms(
   const errMsg = typeof parsed?.error === 'string' && parsed.error ? parsed.error : `Plivo SMS HTTP ${res.status}`;
   return {
     ok: false,
-    retryable: res.status === 429 || res.status >= 500,
+    retryable: !gatewayGaveUp(res.status) && (res.status === 429 || res.status >= 500),
+    maybeSent: gatewayGaveUp(res.status),
     error: errMsg.slice(0, 500),
   };
 }

@@ -411,3 +411,24 @@ test('POST /api/v1/voices/preview returns phone-quality WAV, costs 0 credits, re
   });
   assert.equal(bOk.statusCode, 200);
 });
+
+test('a voice that goes quiet is given up and the next one speaks; storage trouble never stops or delays speech', async () => {
+  const deps = fakeDeps();
+  const brain = makeTestBrain(['en-IN', 'te-IN']);
+  const never = () => new Promise<never>(() => {});
+  const cache = new LineCache({ ...deps.storage, get: async () => { throw new Error('storage down'); }, put: never });
+  const models: string[] = [];
+  const fetchFn = (async (_url: string, init: RequestInit) => {
+    const { model } = JSON.parse(String(init.body)) as { model: string };
+    models.push(model);
+    if (models.length > 1) return new Response(Buffer.alloc(1600, 4), { status: 200 });
+    return new Response(new ReadableStream({ start(c) { init.signal!.addEventListener('abort', () => c.error(init.signal!.reason)); } }), { status: 200 }); // accepted, then silence
+  }) as unknown as typeof fetch;
+  const speaker = new Speaker({ env: deps.env, cache, breakers: {}, costs: { add() {}, flush: async () => {} }, cost: TAG, sessionId: 's-stall', fetchFn, stallMs: 40 });
+  const audio = await Promise.race([collect(speaker.line(brain, 'still_there', 'te-IN')), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+  assert.equal(audio?.length, 1600);
+  assert.equal(models.length, 2);
+  // Storage that never answers is not waited for either.
+  const slow = new LineCache({ ...deps.storage, get: never }, undefined, 40);
+  assert.equal(await Promise.race([slow.get('k'), new Promise((r) => setTimeout(() => r('hung'), 1000))]), null);
+});

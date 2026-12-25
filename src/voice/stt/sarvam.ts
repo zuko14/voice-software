@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
 import { LANGS, type Lang } from '../../contracts/common.ts';
-import { sanitizeError, type OpenStt, type SttEvent, type SttStream } from './types.ts';
+import { HANDSHAKE_MS, sanitizeError, type OpenStt, type SttEvent, type SttStream } from './types.ts';
 
 const DEFAULT_URL = 'wss://api.sarvam.ai/speech-to-text-realtime/ws';
 const BYTES_PER_SECOND = 16_000; // 8 kHz * 16-bit mono
@@ -43,7 +43,7 @@ function sendAudioFrames(ws: WebSocket, pcm: Buffer): number {
 }
 
 export const openSarvam: OpenStt = (o): SttStream => {
-  const ws = new WebSocket(sarvamUrl(o), { headers: { 'api-subscription-key': o.apiKey } });
+  const ws = new WebSocket(sarvamUrl(o), { headers: { 'api-subscription-key': o.apiKey }, handshakeTimeout: HANDSHAKE_MS });
   const pending: Buffer[] = [];
   let pendingBytes = 0;
   let bytesSent = 0;

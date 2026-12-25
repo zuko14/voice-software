@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ISO } from '../api/routes/owner-tenants.ts';
 import { encodeCursor } from '../billing/credits.ts';
 import type { DncPage, DndImport } from '../contracts/api.ts';
 import { Id, IsoTime, type PageQuery } from '../contracts/common.ts';
@@ -117,8 +118,8 @@ export async function listDnc(
   q: z.infer<typeof PageQuery>,
 ): Promise<z.infer<typeof DncPage>> {
   const cursor = q.cursor ? decodeCursor(q.cursor) : null;
-  const rows = await db.query<{ id: string; phone_e164: string; reason: string; created_at: Date }>(
-    `select id, phone_e164, reason, created_at
+  const rows = await db.query<{ id: string; phone_e164: string; reason: string; created_at: Date; cursor_at: string }>(
+    `select id, phone_e164, reason, created_at, ${ISO('created_at')} as cursor_at
      from public.dnc_registry
      where tenant_id = $1
        and ($2::timestamptz is null or (created_at, id) < ($2::timestamptz, $3::uuid))
@@ -135,7 +136,7 @@ export async function listDnc(
       reason: r.reason,
       created_at: r.created_at.toISOString(),
     })),
-    next_cursor: more && last ? encodeCursor([last.created_at.toISOString(), last.id]) : null,
+    next_cursor: more && last ? encodeCursor([last.cursor_at, last.id]) : null,
   };
 }
 

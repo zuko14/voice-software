@@ -15,6 +15,9 @@ export type Handlers = {
   [K in JobKind]?: (payload: PayloadOf<K>, c: { deps: Deps; tenantId: string | null; attempt: number; signal: AbortSignal }) => Promise<void>;
 };
 
+/** What `job_queue.max_attempts` is by default (0007): on this attempt a handler settles what it owes, there is no next one. */
+export const LAST_ATTEMPT = 8;
+
 type Row = { id: number; tenant_id: string | null; kind: string; payload: unknown; attempts: number };
 type Timing = { pollMs: number; leaseRenewMs: number; heartbeatMs: number; drainMs: number; leaseSeconds: number };
 const DEFAULT_TIMING: Timing = { pollMs: 1000, leaseRenewMs: 40_000, heartbeatMs: 10_000, drainMs: 50_000, leaseSeconds: 120 };

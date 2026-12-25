@@ -12,7 +12,7 @@ export class Breaker {
   #fails: number[] = [];
   #ms: number[] = [];
   #openedAt: number | null = null;
-  #probing = false;
+  #probeAt: number | null = null;
 
   constructor(name: string, now: () => number = Date.now) { this.#name = name; this.#now = now; }
 
@@ -24,13 +24,15 @@ export class Breaker {
   allow(): boolean {
     const s = this.state();
     if (s === 'closed') return true;
-    if (s === 'open' || this.#probing) return false;
-    this.#probing = true;
+    if (s === 'open' || (this.#probeAt !== null && this.#now() - this.#probeAt < WINDOW_MS)) return false; // a probe that never reported back is written off
+    this.#probeAt = this.#now();
     return true;
   }
 
-  ok(ms: number): void {
+  /** `ms` is the time to the first byte; null when that time says nothing about the provider (a whole reply, a caller's own silence). */
+  ok(ms: number | null): void {
     if (this.#openedAt !== null) { if (this.state() === 'half_open') this.#close(); return; } // a late answer while open means nothing
+    if (ms === null) return;
     this.#ms.push(ms);
     if (this.#ms.length > SAMPLES) this.#ms.shift();
     if (this.#ms.length === SAMPLES && [...this.#ms].sort((a, b) => a - b)[Math.ceil(SAMPLES * 0.95) - 1]! > SLOW_MS) this.#open('slow');
@@ -45,7 +47,7 @@ export class Breaker {
 
   #open(why: string): void {
     this.#openedAt = this.#now();
-    this.#probing = false;
+    this.#probeAt = null;
     this.#fails = [];
     this.#ms = [];
     log.warn({ breaker: this.#name, why }, 'breaker_open');
@@ -53,7 +55,7 @@ export class Breaker {
 
   #close(): void {
     this.#openedAt = null;
-    this.#probing = false;
+    this.#probeAt = null;
     log.info({ breaker: this.#name }, 'breaker_closed');
   }
 }

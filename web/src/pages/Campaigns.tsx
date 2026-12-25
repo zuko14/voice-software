@@ -47,7 +47,7 @@ export function CampaignsPage() {
         </div>
       </div>
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <QueryState
           q={q}
           isEmpty={(d) => (d.pages[0]?.items.length ?? 0) === 0}

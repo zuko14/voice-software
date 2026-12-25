@@ -105,7 +105,7 @@ export function CampaignPage() {
   return (
     <div className="stack">
       <div>
-        <Link className="small" to="/app/campaigns">← {c.back}</Link>
+        <Link className="small" to="/app/campaigns">{c.back}</Link>
       </div>
 
       <QueryState q={detailQ}>
@@ -155,7 +155,7 @@ export function CampaignPage() {
               {notice && <p role="status" className="small" style={{ margin: 0 }}>{notice}</p>}
 
               {isPilotPause && d.pilot && (
-                <section className="pane stack" style={{ padding: 16, borderColor: 'var(--lamp)' }}>
+                <section className="pane stack" style={{ padding: 'var(--pad)', borderColor: 'var(--lamp)' }}>
                   <h2>{c.pauseReasons.pilot}</h2>
                   <p style={{ margin: 0 }}>
                     {c.detail.pilotHeading(d.pilot.called, d.pilot.answered, d.pilot.wins)}
@@ -186,7 +186,7 @@ export function CampaignPage() {
               )}
 
               {isSelfPaused && ca.pause_reason && (
-                <section className="pane stack" style={{ padding: 16, borderColor: 'var(--lamp)' }}>
+                <section className="pane stack" style={{ padding: 'var(--pad)', borderColor: 'var(--lamp)' }}>
                   <h2 style={{ margin: 0 }}>
                     {c.pauseReasons[ca.pause_reason as keyof typeof c.pauseReasons] ?? ca.pause_reason}
                   </h2>
@@ -208,39 +208,23 @@ export function CampaignPage() {
                 </section>
               )}
 
-              <section className="pane grid" style={{ padding: 16 }}>
+              <section className="pane stack" style={{ padding: 'var(--pad)', gap: 14 }}>
                 <div>
-                  <div className="small quiet">{c.detail.done}</div>
-                  <div className="nums" style={{ fontSize: 22, fontWeight: 600 }}>
-                    {formatCredits(ca.done)} / {formatCredits(ca.total)}
-                  </div>
+                  <div className="quiet">{c.detail.done}</div>
+                  <div className="figure nums">{formatCredits(ca.done)} / {formatCredits(ca.total)}</div>
                 </div>
-                <div>
-                  <div className="small quiet">{c.detail.pending}</div>
-                  <div className="nums" style={{ fontSize: 22, fontWeight: 600 }}>{formatCredits(ca.pending)}</div>
-                </div>
-                <div>
-                  <div className="small quiet">{c.detail.wins}</div>
-                  <div className="nums" style={{ fontSize: 22, fontWeight: 600 }}>{formatCredits(ca.wins)}</div>
-                </div>
-                <div>
-                  <div className="small quiet">{c.detail.creditsUsed}</div>
-                  <div className="nums" style={{ fontSize: 22, fontWeight: 600 }}>{formatCredits(d.credits_used)}</div>
-                </div>
-                <div>
-                  <div className="small quiet">{c.detail.linesNow}</div>
-                  <div className="nums" style={{ fontSize: 22, fontWeight: 600 }}>{formatCredits(ca.active)}</div>
-                </div>
-                {ca.eta_at && (
-                  <div>
-                    <div className="small quiet">{c.list.eta}</div>
-                    <div style={{ fontSize: 16, fontWeight: 600 }}><When at={ca.eta_at} /></div>
-                  </div>
-                )}
+                <div className="meter-track" aria-hidden="true"><span className="meter-month" style={{ width: `${(ca.done / Math.max(ca.total, 1)) * 100}%` }} /></div>
+                <dl className="facts">
+                  <div><dt className="small quiet">{c.detail.wins}</dt><dd className="nums">{formatCredits(ca.wins)}</dd></div>
+                  <div><dt className="small quiet">{c.detail.pending}</dt><dd className="nums">{formatCredits(ca.pending)}</dd></div>
+                  <div><dt className="small quiet">{c.detail.linesNow}</dt><dd className="nums">{formatCredits(ca.active)}</dd></div>
+                  <div><dt className="small quiet">{c.detail.creditsUsed}</dt><dd className="nums">{formatCredits(d.credits_used)}</dd></div>
+                  {ca.eta_at && <div><dt className="small quiet">{c.list.eta}</dt><dd><When at={ca.eta_at} /></dd></div>}
+                </dl>
               </section>
 
               <div className="grid">
-                <section className="pane stack" style={{ padding: 16 }}>
+                <section className="pane stack" style={{ padding: 'var(--pad)' }}>
                   <h2>{c.detail.retriesTitle}</h2>
                   {d.waiting.length === 0 ? (
                     <p className="quiet small" style={{ margin: 0 }}>{c.detail.retriesEmpty}</p>
@@ -259,7 +243,7 @@ export function CampaignPage() {
                   )}
                 </section>
 
-                <section className="pane stack" style={{ padding: 16 }}>
+                <section className="pane stack" style={{ padding: 'var(--pad)' }}>
                   <h2>{objections.length > 0 ? c.detail.whyNoTitle : c.detail.outcomesTitle}</h2>
                   {objections.length > 0 ? (
                     <ul className="list">
@@ -289,7 +273,7 @@ export function CampaignPage() {
               </div>
 
               {d.blocked.length > 0 && (
-                <section className="pane stack" style={{ padding: 16 }}>
+                <section className="pane stack" style={{ padding: 'var(--pad)' }}>
                   <h2>{c.detail.blockedTitle}</h2>
                   <div className="row">
                     {d.blocked.map((b) => {
@@ -317,7 +301,7 @@ export function CampaignPage() {
               )}
 
               {d.batches.length > 0 && (
-                <section className="pane stack" style={{ padding: 16 }}>
+                <section className="pane stack" style={{ padding: 'var(--pad)' }}>
                   <h2>{c.detail.batchesTitle}</h2>
                   <ul className="list">
                     {d.batches.map((b) => (
@@ -331,7 +315,7 @@ export function CampaignPage() {
               )}
 
               {canEdit && editable && (
-                <section className="pane stack" style={{ padding: 16 }}>
+                <section className="pane stack" style={{ padding: 'var(--pad)' }}>
                   <h2>{c.detail.editTitle}</h2>
                   <div className="grid">
                     <Field

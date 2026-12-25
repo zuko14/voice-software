@@ -178,7 +178,7 @@ export function CallsPage() {
 
       {dlError && <p role="alert" className="notice" style={{ margin: 0 }}>{dlError}</p>}
 
-      <section className="pane stack" style={{ padding: 16 }} aria-label="Filter calls">
+      <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label="Filter calls">
         <div className="grid">
           <Field
             label={callsText.list.filters.search}
@@ -251,7 +251,7 @@ export function CallsPage() {
         </div>
       </section>
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <QueryState
           q={callsQ}
           isEmpty={(d) => (d.pages[0]?.items.length ?? 0) === 0}

@@ -57,7 +57,7 @@ export function Lines({ s }: { s: Studio }) {
       </div>
       <ErrorLine error={draft.error} />
       {proposal && (
-        <div className="pane stack" style={{ padding: 16 }}>
+        <div className="pane stack" style={{ padding: 'var(--pad)' }}>
           <p style={{ margin: 0 }}>{w.lines.proposal(langName(proposal.lang))}</p>
           <ul className="list">{proposal.items.map(([path, text]) => <li key={path}><span className="small quiet">{lineLabel(spec, PATH.exec(path)?.[1] ?? '')}</span><LangText lang={proposal.lang}>{text}</LangText></li>)}</ul>
           <div className="row"><Button kind="primary" onClick={use}>{w.lines.use}</Button><Button onClick={() => setProposal(null)}>{w.lines.discard}</Button></div>

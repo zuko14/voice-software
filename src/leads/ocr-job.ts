@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { z } from 'zod';
 import { giveBack, useCredits } from '../billing/credits.ts';
+import type { Db } from '../db/client.ts';
 import type { CostTag, Deps, Llm } from '../lib/deps.ts';
 import { AppError } from '../lib/errors.ts';
 import { notifyOwner } from '../lib/alerts.ts';
@@ -269,6 +270,44 @@ type BatchRowDb = {
   created_at: Date;
 };
 
+/**
+ * Counts a batch again and decides its state, one photo at a time (the batch row is locked).
+ * `emptyPhoto` is a photo that is finished but left no rows: without counting it, a batch of several photos would stay "processing" for ever.
+ */
+export async function recountBatch(
+  tx: Db,
+  tenantId: string,
+  batchId: string,
+  emptyPhoto?: { error: string; failed: boolean },
+): Promise<{ status: string; counts: Record<string, number> }> {
+  const [batch] = await tx.query<{ status: string; storage_paths: string[]; counts: Record<string, number> | null }>(
+    `select status, storage_paths, counts from public.lead_batches where tenant_id = $1 and id = $2 for update`,
+    [tenantId, batchId],
+  );
+  const [agg] = await tx.query<{ found: number; accepted: number; review: number; duplicate: number; invalid: number; done_images: number }>(
+    `select
+       count(*)::int as found,
+       count(*) filter (where status in ('auto_accepted', 'accepted'))::int as accepted,
+       count(*) filter (where status = 'needs_review')::int as review,
+       count(*) filter (where status = 'duplicate')::int as duplicate,
+       count(*) filter (where status in ('invalid', 'rejected'))::int as invalid,
+       count(distinct image_path)::int as done_images
+     from public.ocr_extractions
+     where tenant_id = $1 and batch_id = $2`,
+    [tenantId, batchId],
+  );
+  const { done_images, ...found } = agg!;
+  const empty = (batch?.counts?.empty_photos ?? 0) + (emptyPhoto ? 1 : 0);
+  const counts: Record<string, number> = empty > 0 ? { ...found, empty_photos: empty } : found;
+  const allDone = batch?.status === 'needs_review' || done_images + empty >= Math.max(1, batch?.storage_paths.length ?? 1);
+  const status = !allDone ? 'processing' : counts.review! > 0 ? 'needs_review' : emptyPhoto?.failed && counts.found === 0 ? 'failed' : 'ready';
+  await tx.query(
+    `update public.lead_batches set status = $3, counts = $4::jsonb, error = coalesce($5, error) where tenant_id = $1 and id = $2`,
+    [tenantId, batchId, status, JSON.stringify(counts), emptyPhoto?.error ?? null],
+  );
+  return { status, counts };
+}
+
 /** Worker job `leads.ocr`: charges 1 photo credit before reading, runs dual readers + arbiter, saves leads/extractions, and enforces hidden audit accuracy. */
 export async function runOcrJob(deps: Deps, tenantId: string, batchId: string, imagePath: string): Promise<void> {
   const { db } = deps;
@@ -301,18 +340,16 @@ export async function runOcrJob(deps: Deps, tenantId: string, batchId: string, i
   }
 
   await db.query(
-    `update public.lead_batches set status = 'processing', error = null where tenant_id = $1 and id = $2`,
+    // what an earlier photo of this batch had to say stays
+    `update public.lead_batches set status = 'processing', error = case when status = 'processing' then error end where tenant_id = $1 and id = $2`,
     [tenantId, batchId],
   );
   emitBatchProgress(deps, tenantId, batchId, 'processing', batch.counts ?? {});
 
   const failAndRefund = async (msg: string) => {
     await giveBack(db, { tenantId, kind: 'ocr', ref: imagePath });
-    await db.query(
-      `update public.lead_batches set status = 'failed', error = $3 where tenant_id = $1 and id = $2`,
-      [tenantId, batchId, msg],
-    );
-    emitBatchProgress(deps, tenantId, batchId, 'failed', batch.counts ?? {});
+    const now = await db.tx((tx) => recountBatch(tx, tenantId, batchId, { error: msg, failed: true }));
+    emitBatchProgress(deps, tenantId, batchId, now.status, now.counts);
   };
 
   const photoBytes = await deps.storage.get('lead-uploads', imagePath);
@@ -352,19 +389,8 @@ export async function runOcrJob(deps: Deps, tenantId: string, batchId: string, i
   }
 
   if (dual.reader1.length === 0 && dual.reader2.length === 0) {
-    const emptyCounts = {
-      found: batch.counts?.found ?? 0,
-      accepted: batch.counts?.accepted ?? 0,
-      review: batch.counts?.review ?? 0,
-      duplicate: batch.counts?.duplicate ?? 0,
-      invalid: batch.counts?.invalid ?? 0,
-    };
-    const nextStatus = (emptyCounts.review ?? 0) > 0 ? 'needs_review' : 'ready';
-    await db.query(
-      `update public.lead_batches set status = $3, counts = $4::jsonb, error = $5 where tenant_id = $1 and id = $2`,
-      [tenantId, batchId, nextStatus, JSON.stringify(emptyCounts), 'No phone numbers were found in this photo.'],
-    );
-    emitBatchProgress(deps, tenantId, batchId, nextStatus, emptyCounts);
+    const now = await db.tx((tx) => recountBatch(tx, tenantId, batchId, { error: 'No phone numbers were found in this photo.', failed: false }));
+    emitBatchProgress(deps, tenantId, batchId, now.status, now.counts);
     return;
   }
 
@@ -414,6 +440,7 @@ export async function runOcrJob(deps: Deps, tenantId: string, batchId: string, i
   }
 
   const finalCounts = await db.tx(async (tx) => {
+    await tx.query(`select 1 from public.lead_batches where tenant_id = $1 and id = $2 for update`, [tenantId, batchId]); // photos of one batch finish one after the other
     const already = await tx.query(
       `select 1 from public.ocr_extractions where tenant_id = $1 and batch_id = $2 and image_path = $3 limit 1`,
       [tenantId, batchId, imagePath],
@@ -535,41 +562,7 @@ export async function runOcrJob(deps: Deps, tenantId: string, batchId: string, i
       );
     }
 
-    const [agg] = await tx.query<{
-      found: number;
-      accepted: number;
-      review: number;
-      duplicate: number;
-      invalid: number;
-      done_images: number;
-    }>(
-      `select
-         count(*)::int as found,
-         count(*) filter (where status in ('auto_accepted', 'accepted'))::int as accepted,
-         count(*) filter (where status = 'needs_review')::int as review,
-         count(*) filter (where status = 'duplicate')::int as duplicate,
-         count(*) filter (where status in ('invalid', 'rejected'))::int as invalid,
-         count(distinct image_path)::int as done_images
-       from public.ocr_extractions
-       where tenant_id = $1 and batch_id = $2`,
-      [tenantId, batchId],
-    );
-
-    const counts = {
-      found: agg?.found ?? 0,
-      accepted: agg?.accepted ?? 0,
-      review: agg?.review ?? 0,
-      duplicate: agg?.duplicate ?? 0,
-      invalid: agg?.invalid ?? 0,
-    };
-    const allDone = (agg?.done_images ?? 0) >= Math.max(1, batch.storage_paths.length);
-    const nextStatus = !allDone ? 'processing' : counts.review > 0 ? 'needs_review' : 'ready';
-
-    await tx.query(
-      `update public.lead_batches set status = $3, counts = $4::jsonb where tenant_id = $1 and id = $2`,
-      [tenantId, batchId, nextStatus, JSON.stringify(counts)],
-    );
-    return { status: nextStatus, counts };
+    return recountBatch(tx, tenantId, batchId);
   });
 
   if (finalCounts) {

@@ -37,6 +37,7 @@ export function createSupabase(env: Env): { storage: Storage; realtime: Realtime
       const r = await bucket(b).remove(paths);
       if (r.error) throw new AppError('provider_error', `Storage remove failed: ${r.error.message}`);
     },
+    async list(b, folder) { return must(await bucket(b).list(folder, { limit: 1000 }), 'list').map((f) => f.name); },
   };
 
   // Private channels (06 §5); never throws and never waited for.

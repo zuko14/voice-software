@@ -87,7 +87,7 @@ function SettingsForm({ s }: { s: Settings }) {
   });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setDone(false); setF({ ...f, [k]: e.target.value }); };
   return (
-    <form className="stack" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+    <form className="pane stack" style={{ padding: 'var(--pad)' }} onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       <div className="grid">
         <Field label={ownerText.plans.contactWhatsapp} type="tel" value={f.whatsapp} onChange={set('whatsapp')} />
         <Field label={ownerText.plans.contactPhone} type="tel" value={f.phone} onChange={set('phone')} />
@@ -127,11 +127,12 @@ export function Plans() {
         <h2 id="plans-h">{ownerText.plans.cards}</h2>
         <QueryState q={plans}>
           {(d) => (
-            <ul className="list">
+            <ul className="list plans">
               {d.items.map((p) => (
                 <li key={p.id}>
                   <h3>{p.name}</h3>
-                  <p className="nums" style={{ margin: 0 }}>{ownerText.plans.month(formatMoney(p.monthly_price_paise))}. {ownerText.plans.credits(p.monthly_credits)}. {ownerText.plans.buys(Math.round((p.pulse_seconds / p.credits_per_pulse) * 10) / 10)}.</p>
+                  <p style={{ margin: 0 }}><span className="figure">{formatMoney(p.monthly_price_paise)}</span><span className="quiet"> {ownerText.plans.month('').trim()}</span></p>
+                  <p className="nums" style={{ margin: 0 }}>{ownerText.plans.credits(p.monthly_credits)}. {ownerText.plans.buys(Math.round((p.pulse_seconds / p.credits_per_pulse) * 10) / 10)}.</p>
                   <p className="quiet small" style={{ margin: 0 }}>
                     {[p.limits.max_concurrent_calls !== undefined && ownerText.plans.lines(p.limits.max_concurrent_calls), ...(p.limits.features ?? []).map((f) => ownerText.features[f])].filter(Boolean).join(', ')}
                   </p>

@@ -650,7 +650,7 @@ export function AddLeads({ onDone }: { onDone(): void }) {
   const tabs: Tab[] = ['photo', 'file', 'paste', 'ad', 'one'];
 
   return (
-    <section className="pane stack" style={{ padding: 16 }} aria-label={l.add}>
+    <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={l.add}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <div className="tabs" role="tablist" aria-label={l.add}>
           {tabs.map((k) => (

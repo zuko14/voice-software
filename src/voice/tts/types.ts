@@ -5,6 +5,8 @@ import type { Lang } from '../../contracts/common.ts';
 import { sha256Hex } from '../../lib/crypto.ts';
 import type { CostTag } from '../../lib/deps.ts';
 
+const TTS_STALL_MS = 3000;
+
 export type TtsReq = { text: string; lang: Lang; model: string; voice: string; pace: number; signal: AbortSignal };
 export type Tts = (r: TtsReq) => AsyncIterable<Buffer>; // s16le 8 kHz
 
@@ -111,33 +113,44 @@ export async function* streamTtsHttp(o: {
   signal: AbortSignal;
   fetchFn: typeof fetch;
   onAccepted?: () => void;
+  stallMs?: number;
 }): AsyncIterable<Buffer> {
+  // No byte for this long: give the voice up, so that the next one can speak instead of leaving the caller in silence.
+  const stalled = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error(`${o.provider} tts stalled`)), o.stallMs ?? TTS_STALL_MS); };
+  const signal = AbortSignal.any([o.signal, stalled.signal]);
   let res: Response;
+  wait();
   try {
     res = await o.fetchFn(o.url, {
       method: 'POST',
       headers: o.headers,
       body: JSON.stringify(o.body),
-      signal: o.signal,
+      signal,
     });
   } catch (err) {
+    clearTimeout(timer);
     if (o.signal.aborted) return;
     throw err;
   }
 
   if (!res.ok) {
+    clearTimeout(timer);
     await res.body?.cancel().catch(() => {});
     throw new TtsHttpError(res.status, `${o.provider} tts ${res.status}`);
   }
 
   o.onAccepted?.();
-  if (!res.body) return;
+  if (!res.body) { clearTimeout(timer); return; }
   const reader = res.body.getReader();
   try {
     while (true) {
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
+        wait();
         chunk = await reader.read();
+        clearTimeout(timer); // the time the listener takes is not the provider's
       } catch (err) {
         if (o.signal.aborted) return;
         throw err;
@@ -146,6 +159,7 @@ export async function* streamTtsHttp(o: {
       if (chunk.value.length > 0) yield Buffer.from(chunk.value);
     }
   } finally {
+    clearTimeout(timer);
     await reader.cancel().catch(() => {});
   }
 }

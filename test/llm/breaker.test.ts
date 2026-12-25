@@ -62,3 +62,29 @@ test('a success does not erase recent failures', () => {
   b.fail(); b.fail(); b.ok(50); b.fail();
   assert.equal(b.state(), 'open');
 });
+
+test('a probe that never reports back does not keep the breaker shut for ever', () => {
+  const c = clock();
+  const b = new Breaker('x', c.now);
+  b.fail(); b.fail(); b.fail();
+  c.advance(30_000);
+  assert.equal(b.allow(), true);
+  c.advance(29_999);
+  assert.equal(b.allow(), false);
+  c.advance(1);
+  assert.equal(b.allow(), true); // the lost probe is written off after 30 s
+});
+
+test('ok(null) proves the provider is up without a first-byte sample', () => {
+  const c = clock();
+  const b = new Breaker('x', c.now);
+  for (let i = 0; i < 40; i++) b.ok(null);
+  for (let i = 0; i < 19; i++) b.ok(5000);
+  assert.equal(b.state(), 'closed'); // only 19 samples
+  b.ok(5000);
+  assert.equal(b.state(), 'open');
+  c.advance(30_000);
+  b.allow();
+  b.ok(null);
+  assert.equal(b.state(), 'closed');
+});

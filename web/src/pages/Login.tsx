@@ -4,6 +4,7 @@ import { homeFor, meQuery } from '../api.ts';
 import { isTwoStep, signIn, totpCheck, totpEnroll, totpFactor } from '../auth.ts';
 import { t } from '../i18n/en.ts';
 import { Button, Field, Pane } from '../ui/controls.tsx';
+import { Brand, Wave } from '../ui/Brand.tsx';
 
 // Only a path of this app is followed after sign-in, never another site's address.
 export const safeNext = (next: string | undefined): string | undefined => (next && /^\/(?![/\\])/.test(next) ? next : undefined);
@@ -34,8 +35,9 @@ export function Login({ next, go }: { next: string | undefined; go(path: string)
 
   return (
     <main className="center">
-      <p className="brand-lockup" aria-hidden="true">{t.brand}</p>
-      <Pane className="card">
+      <Brand />
+      <Wave />
+      <Pane className="pane-real card">
         {step === 'password' ? (
           <>
             <h1>{t.login.title}</h1>

@@ -1075,3 +1075,216 @@ test('19. supervisor commands (whisper, say_line, hangup) and ask_if_ai determin
   await flushMicrotasks();
   assert.equal(h.results[0]?.ended_by, 'supervisor');
 });
+
+// ---------- races found in the audit of 2026-12 ----------
+const gate = () => { let open!: () => void; const wait = new Promise<void>((r) => { open = r; }); return { wait, open }; };
+/** Splits a turn after its first part, so a test can stop the model in the middle of its reply. */
+const halves = (turn: unknown, at: string): [string, string] => { const s = JSON.stringify(turn); const i = s.indexOf(at); assert.ok(i > 0); return [s.slice(0, i), s.slice(i)]; };
+const agentText = (h: ReturnType<typeof makeHarness>) => h.turns.filter((t) => t.role === 'agent').map((t) => t.text).join(' | ');
+
+test('20. a speculative reply still being written when the caller stops is spoken to its end', async () => {
+  const g = gate();
+  const [a, b] = halves(makeTurn({ parts: [{ text: 'We teach dance to children.' }, { text: 'Our centre opens each evening.' }] }), ',{"text":"Our');
+  const h = makeHarness({ async *streamHandler() { yield a; await g.wait; yield b; } });
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.emitStt({ type: 'speech_start' });
+  await h.emitStt({ type: 'eager_end', text: 'tell me about the classes' });
+  await h.emitStt({ type: 'end_of_turn', text: 'tell me about the classes' });
+  g.open();
+  await flushMicrotasks();
+  await h.ackLast();
+  assert.equal(h.llmCalls.length, 1);
+  assert.match(agentText(h), /We teach dance to children\. Our centre opens each evening\./);
+  assert.equal(h.hungUp, 0);
+  await h.session.end('customer');
+});
+
+test('21. a speculative request that failed is asked again when the caller stops, not turned into an error line', async () => {
+  let n = 0;
+  const h = makeHarness({ async *streamHandler() { if (++n === 1) throw new Error('first try broke'); yield JSON.stringify(makeTurn({ parts: [{ line: 'ask_age' }] })); } });
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.emitStt({ type: 'speech_start' });
+  await h.emitStt({ type: 'eager_end', text: 'tell me about the classes' });
+  await h.emitStt({ type: 'end_of_turn', text: 'tell me about the classes' });
+  await h.ackLast();
+  assert.match(agentText(h), /child's age/i);
+  await h.session.end('customer');
+  assert.equal(h.results[0]?.error, null);
+});
+
+test('22. after a "hmm" filler the call goes on listening: the silence nudge still comes', async () => {
+  const g = gate();
+  const h = makeHarness({ brain: makeBrainFixture({ silenceMs: 8000 }), async *streamHandler() { await g.wait; yield JSON.stringify(makeTurn({ parts: [{ line: 'ask_age' }] })); } });
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.sayAndCommit('I stay in MVP colony near the beach');
+  await h.clock.advance(300); // the filler starts
+  assert.equal(h.checkpoints().length, 2, 'a filler plays while the model thinks');
+  g.open();
+  await flushMicrotasks();
+  for (const c of h.checkpoints().slice(1)) h.session.onPlayed(c);
+  await flushMicrotasks();
+  await h.clock.advance(8000);
+  await h.ackLast();
+  assert.match(agentText(h), /still there/i);
+  await h.session.end('customer');
+});
+
+test('23. when speech breaks before anything is heard, the error line is still played before the hang-up', async () => {
+  const g = gate();
+  let n = 0;
+  const h = makeHarness({
+    async *streamHandler() { yield JSON.stringify(makeTurn({ parts: [{ text: 'We teach dance to children.' }] })); },
+    ttsFetch: async () => {
+      if (++n === 2 || n === 3) { await g.wait; return new Response('down', { status: 500 }); } // both voices fail for the reply only
+      return new Response(JSON.stringify({ audios: [Buffer.alloc(3200, 1).toString('base64')] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.sayAndCommit('tell me about the classes');
+  g.open();
+  await flushMicrotasks();
+  assert.equal(h.hungUp, 0, 'not before the caller has heard why');
+  await h.ackLast();
+  assert.match(agentText(h), /call you back|team will/i);
+  assert.equal(h.hungUp, 1);
+});
+
+test('24. a caller who talks over the goodbye before the model finished writing it is listened to, and the call does not hang', async () => {
+  const g = gate();
+  const [a, b] = halves(makeTurn({ parts: [{ text: 'Thank you so much, goodbye for now.' }], end_call: true }), ',"fields"');
+  let n = 0;
+  const h = makeHarness({ brain: makeBrainFixture({ silenceMs: 8000 }), async *streamHandler() { if (++n === 1) { yield a; await g.wait; yield b; } else yield JSON.stringify(makeTurn({ parts: [{ line: 'ask_age' }] })); } });
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.sayAndCommit('okay that is all');
+  await h.emitStt({ type: 'partial', text: 'sorry wait a second' });
+  g.open();
+  await flushMicrotasks();
+  assert.equal(h.hungUp, 0);
+  await h.sayAndCommit('sorry wait a second');
+  assert.equal(h.llmCalls.length, 2, 'the caller gets an answer');
+  await h.session.end('customer');
+});
+
+test('25. a noise without words does not switch the silence nudge off', async () => {
+  const h = makeHarness({ brain: makeBrainFixture({ silenceMs: 8000 }) });
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.clock.advance(3000);
+  await h.emitStt({ type: 'speech_start' });
+  await h.clock.advance(10_000);
+  await h.ackLast();
+  assert.match(agentText(h), /still there/i);
+  await h.session.end('customer');
+});
+
+test('26. a tool is checked against the step that asked for it, also when the same reply fills that step', async () => {
+  const brain = makeBrainFixture();
+  const flow = brain.spec.missions[0]!.flow;
+  flow[0]!.tools = ['create_ticket'];
+  flow[0]!.collects = ['location'];
+  for (const n of flow.slice(1)) n.tools = [];
+  const h = makeHarness({ brain });
+  const turn = makeTurn({ parts: [{ line: 'ask_age' }], tool: { name: 'create_ticket', args: { kind: 'question', detail: 'wants a visit' } } });
+  h.fake.llm.replies.push({ ...turn, fields: { ...turn.fields, location: 'Gajuwaka' } }, makeTurn());
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.sayAndCommit('I stay in Gajuwaka');
+  assert.deepEqual(h.toolCalls.map((t) => t.call.name), ['create_ticket']);
+  await h.session.end('customer');
+});
+
+test('27. when every model goes quiet the caller hears the error line after 4 seconds, not silence', async () => {
+  const h = makeHarness({ async *streamHandler({ signal }) { await new Promise((r) => { signal.addEventListener('abort', r); }); } });
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.sayAndCommit('hello');
+  await h.clock.advance(3999);
+  assert.equal(h.checkpoints().length, 1);
+  await h.clock.advance(1);
+  await h.ackLast();
+  assert.match(agentText(h), /call you back|team will/i);
+  assert.equal(h.results[0]?.error, 'llm stalled');
+});
+
+test('28. a slow database does not hold back the goodbye of a caller who asks not to be called', async () => {
+  const h = makeHarness({ info: { callId: randomUUID() }, db: { query: () => new Promise(() => {}), tx: () => new Promise(() => {}) } });
+  await flushMicrotasks();
+  await h.ackLast();
+  await h.sayAndCommit('do not call me again');
+  assert.equal(h.checkpoints().length, 1, 'the row is tried first');
+  await h.clock.advance(1500);
+  await h.ackLast();
+  assert.equal(h.hungUp, 1);
+  assert.match(agentText(h), /not call|remove/i);
+});
+
+/** A voice that sends 400 ms at a time and waits for `go()` before each further piece; `breakAt` ends the stream with an error there. */
+function slowVoice(pieces: number, breakAt = Infinity) {
+  let calls = 0;
+  const gates: Array<() => void> = [];
+  const fetchFn = (async () => {
+    const first = ++calls === 1;
+    let n = 0;
+    return new Response(new ReadableStream({
+      async pull(c) {
+        if (n > 0 && first) await new Promise<void>((r) => { gates.push(r); });
+        if (first && n >= breakAt) { c.error(new Error('voice broke off')); return; }
+        if (n >= pieces) { c.close(); return; }
+        n++;
+        c.enqueue(new Uint8Array(6400));
+      },
+    }, { highWaterMark: 0 }), { status: 200 });
+  }) as unknown as typeof fetch;
+  return { fetchFn, go: async () => { gates.shift()?.(); await flushMicrotasks(); }, calls: () => calls };
+}
+const playedMs = (h: ReturnType<typeof makeHarness>) => h.sent.reduce((n, m) => n + (m.event === 'playAudio' ? Buffer.from(m.media.payload, 'base64').length / 16 : 0), 0);
+
+test('29. the first words are heard while the rest of the sentence is still being made', async () => {
+  const voice = slowVoice(3);
+  const h = makeHarness({ ttsFetch: voice.fetchFn });
+  await flushMicrotasks();
+  assert.ok(playedMs(h) >= 200, 'nothing waits for the whole sentence');
+  assert.equal(h.checkpoints().length, 0, 'the part is not over yet');
+  assert.equal(h.turns.length, 0);
+  await voice.go();
+  await voice.go();
+  await voice.go();
+  assert.equal(h.checkpoints().length, 1);
+  assert.equal(playedMs(h), 1300, 'three pieces of 400 ms, the last chunk filled up with silence');
+  await h.ackLast();
+  assert.equal(h.turns.length, 1);
+  await h.session.end('customer');
+});
+
+test('30. a caller who cuts in while a sentence is still being made has heard only its beginning', async () => {
+  const voice = slowVoice(20);
+  const brain = makeBrainFixture();
+  const h = makeHarness({ brain, ttsFetch: voice.fetchFn });
+  await flushMicrotasks();
+  await h.clock.advance(400);
+  await h.emitStt({ type: 'partial', text: 'wait wait one second please' });
+  await flushMicrotasks();
+  const cut = h.turns.find((t) => t.role === 'agent')!;
+  assert.equal(cut.interrupted, true);
+  const whole = brain.spec.lines.opening!.text['en-IN']!;
+  assert.ok(cut.text.length < whole.length / 2, `heard 400 ms, noted: "${cut.text}"`);
+  await h.session.end('customer');
+});
+
+test('31. a voice that breaks off in the middle of a sentence starts it again instead of ending the call', async () => {
+  const voice = slowVoice(3, 1);
+  const h = makeHarness({ ttsFetch: voice.fetchFn });
+  await flushMicrotasks();
+  await voice.go();
+  assert.equal(voice.calls(), 2);
+  assert.equal(h.hungUp, 0);
+  await h.ackLast();
+  assert.equal(h.turns.length, 1);
+  assert.doesNotMatch(h.turns[0]!.text, /call you back/i);
+  await h.session.end('customer');
+});

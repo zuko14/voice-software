@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { ISO } from '../api/routes/owner-tenants.ts';
+import { encodeCursor } from '../billing/credits.ts';
 import type { AgentSpec } from '../contracts/agent-spec.ts';
 import type {
   CampaignAction,
@@ -46,10 +48,6 @@ function decodeCursor(raw: string): [string, string] {
     // fall through
   }
   throw new AppError('validation_failed', 'Invalid pagination cursor');
-}
-
-function encodeCursor(createdAt: Date, id: string): string {
-  return Buffer.from(JSON.stringify([createdAt.toISOString(), id])).toString('base64url');
 }
 
 function formatDate(d: unknown): string {
@@ -568,6 +566,7 @@ export async function completeFinishedCampaigns(db: Db): Promise<number> {
 }
 
 type CampaignDbRow = {
+  cursor_at: string;
   id: string;
   name: string;
   kind: string;
@@ -676,7 +675,8 @@ const CAMPAIGN_SELECT = `
          coalesce((select count(*)::int from public.calls c where c.campaign_id = ca.id and c.status not in ('dialing','ringing')), 0) as dials,
          coalesce((select count(*)::int from public.calls c where c.campaign_id = ca.id and c.answered_at is not null), 0) as answered,
          coalesce((select ta.refill_per_sec::float8 from public.phone_numbers pn join public.telephony_accounts ta on ta.id = pn.telephony_account_id where pn.id = ca.phone_number_id), 1.8)::float8 as refill_per_sec,
-         coalesce((select monthly_left + extra_left - reserved from public.subscriptions s where s.tenant_id = ca.tenant_id), 0)::int as available_credits
+         coalesce((select monthly_left + extra_left - reserved from public.subscriptions s where s.tenant_id = ca.tenant_id), 0)::int as available_credits,
+         ${ISO('ca.created_at')} as cursor_at
   from public.campaigns ca
 `;
 
@@ -703,7 +703,7 @@ export async function listCampaigns(
   const items = await Promise.all(slice.map((r) => buildCampaignRow(db, tenantId, r, now)));
   return {
     items,
-    next_cursor: more && last ? encodeCursor(last.created_at, last.id) : null,
+    next_cursor: more && last ? encodeCursor([last.cursor_at, last.id]) : null,
   };
 }
 

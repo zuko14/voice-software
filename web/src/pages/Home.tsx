@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import {
   AgentList,
   Analytics,
@@ -14,7 +14,8 @@ import {
 import { UiError, call, meQuery } from '../api.ts';
 import { getTenantId, getViewing } from '../auth.ts';
 import { homeText } from '../i18n/home-en.ts';
-import { Button, Status } from '../ui/controls.tsx';
+import { Status } from '../ui/controls.tsx';
+import { DayLine } from '../ui/DayLine.tsx';
 import { CreditsBar, setAsking, useCanAsk, useCreditsSummary, useRole } from '../ui/CreditsBar.tsx';
 import { formatPhone, formatTime } from '../ui/format.tsx';
 
@@ -295,18 +296,17 @@ export function HomePage() {
   const runningCampaigns = (campaignsQ.data?.items ?? []).filter((c) => c.status === 'running');
   const firstAgentId = agents[0]?.id;
 
+  const sentence = homeText.home.sentence(dialsToday, talkedToday, bookedToday, callbackCount);
+  const credits = creditsQ.data && <section className="pane credits-pane"><CreditsBar size="page" /></section>;
+
   return (
     <div className="stack">
-      <div className="stack" style={{ gap: 6 }}>
-        <h1>{homeText.home.title}</h1>
-        <p data-testid="home-sentence" style={{ margin: 0, fontSize: 18, lineHeight: '26px' }}>
-          {homeText.home.sentence(dialsToday, talkedToday, bookedToday, callbackCount)}
-        </p>
-      </div>
+      <h1 className="sr-only">{homeText.home.title}</h1>
+      {isNewClient && <Lead text={sentence} />}
 
       {isNewClient ? (
         <>
-          <section className="pane stack" data-testid="setup-checklist" aria-label={homeText.home.checklist.title} style={{ padding: 16 }}>
+          <section className="pane stack" data-testid="setup-checklist" aria-label={homeText.home.checklist.title} style={{ padding: 'var(--pad)' }}>
             <h2>{homeText.home.checklist.title}</h2>
             <p className="quiet" style={{ margin: 0 }}>{homeText.home.checklist.intro}</p>
             <ul className="list">
@@ -365,73 +365,56 @@ export function HomePage() {
             </ul>
           </section>
 
-          {creditsQ.data && (
-            <section className="pane" style={{ padding: 16 }}>
-              <CreditsBar size="page" />
-            </section>
-          )}
+          {creditsQ.data && <section className="pane" style={{ padding: 'var(--pad)' }}><CreditsBar size="page" /></section>}
         </>
       ) : (
-        <>
-          {needItems.length > 0 && (
-            <section className="pane stack" data-testid="needs-you" aria-label={homeText.home.needsYouTitle} style={{ padding: 16 }}>
-              <h2>{homeText.home.needsYouTitle}</h2>
-              <ul className="list">
-                {needItems.map((item) => (
-                  <li key={item.id} className="row" style={{ justifyContent: 'space-between' }}>
-                    <Status tone={item.tone}>{item.text}</Status>
-                    {item.action.kind === 'button' ? (
-                      <Button type="button" onClick={item.action.onClick}>{item.action.label}</Button>
-                    ) : (
-                      <Link
-                        to={item.action.to}
-                        params={item.action.params as never}
-                        className="btn"
-                      >
-                        {item.action.label}
-                      </Link>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {creditsQ.data && (
-            <section className="pane" style={{ padding: 16 }}>
-              <CreditsBar size="page" />
-            </section>
-          )}
+        <div className="bento">
+          <section className="pane hero">
+            <Lead text={sentence} />
+            <DayLine hours={todayQ.data?.by_hour ?? []} />
+          </section>
+          <div className="stack">
+            {credits}
+            {needItems.length > 0 && (
+              <section className="pane stack" data-testid="needs-you" aria-label={homeText.home.needsYouTitle}>
+                <h2>{homeText.home.needsYouTitle}</h2>
+                <ul className="list needs">
+                  {needItems.map((item) => (
+                    <li key={item.id} style={{ gap: 2 }}>
+                      <Status tone={item.tone}>{item.text}</Status>
+                      <span style={{ paddingLeft: 16 }}>
+                        {item.action.kind === 'button'
+                          ? <button type="button" className="text-link" onClick={item.action.onClick}>{item.action.label}</button>
+                          : <Link to={item.action.to} params={item.action.params as never} className="text-link">{item.action.label}</Link>}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
 
           {agentsQ.isSuccess && (
-            <section className="pane stack" aria-label={homeText.home.runningTitle} style={{ padding: 16 }}>
-              <div className="row" style={{ justifyContent: 'space-between' }}>
+            <section className={`pane stack ${thisWeekQ.data && lastWeekQ.data ? '' : 'wide'}`} aria-label={homeText.home.runningTitle}>
+              <div className="row between">
                 <h2>{homeText.home.runningTitle}</h2>
-                {!isViewer && (
-                  <Link to="/app/live" className="btn">{homeText.home.openMonitor}</Link>
-                )}
+                {!isViewer && <Link to="/app/live" className="text-link">{homeText.home.openMonitor}</Link>}
               </div>
-              {liveQ.data && (
-                <p className="quiet" style={{ margin: 0 }}>
-                  {homeText.home.liveLines(liveQ.data.active, liveQ.data.capacity)}
-                </p>
-              )}
+              {liveQ.data && <p className="quiet" style={{ margin: 0 }}>{homeText.home.liveLines(liveQ.data.active, liveQ.data.capacity)}</p>}
               {runningCampaigns.length === 0 ? (
                 <p className="quiet small" style={{ margin: 0 }}>{homeText.home.runningEmpty}</p>
               ) : (
                 <ul className="list">
                   {runningCampaigns.map((c) => (
-                    <li key={c.id} className="row" style={{ justifyContent: 'space-between' }}>
-                      <div className="stack" style={{ gap: 2 }}>
-                        <strong>{c.name}</strong>
+                    <li key={c.id}>
+                      <div className="row between">
+                        <Link to="/app/campaigns/$id" params={{ id: c.id }} style={{ fontWeight: 620, textDecoration: 'none' }}>{c.name}</Link>
                         <span className="small quiet">
                           {homeText.home.campaignProgress(c.done, c.total, c.active)}
                           {c.eta_at ? ` · finishes around ${formatTime(c.eta_at)}` : ''}
                         </span>
                       </div>
-                      <Link to="/app/campaigns/$id" params={{ id: c.id }} className="btn">
-                        {homeText.home.needs.openCampaign}
-                      </Link>
+                      <div className="meter-track" style={{ height: 6 }} aria-hidden="true"><span className="meter-month" style={{ width: `${(c.done / Math.max(c.total, 1)) * 100}%` }} /></div>
                     </li>
                   ))}
                 </ul>
@@ -440,29 +423,28 @@ export function HomePage() {
           )}
 
           {thisWeekQ.data && lastWeekQ.data && (
-            <section className="pane stack" data-testid="weekly-summary" aria-label={homeText.home.weeklyTitle} style={{ padding: 16 }}>
+            <section className="pane stack" data-testid="weekly-summary" aria-label={homeText.home.weeklyTitle}>
               <h2>{homeText.home.weeklyTitle}</h2>
-              <p style={{ margin: 0 }}>
-                {homeText.home.weeklyReachedTalked(
-                  thisWeekQ.data.totals.connected,
-                  thisWeekQ.data.totals.conversations,
-                  lastWeekQ.data.totals.connected,
-                  lastWeekQ.data.totals.conversations,
-                )}
+              <p className="sr-only">
+                {homeText.home.weeklyReachedTalked(thisWeekQ.data.totals.connected, thisWeekQ.data.totals.conversations, lastWeekQ.data.totals.connected, lastWeekQ.data.totals.conversations)}{' '}
+                {homeText.home.weeklyBooked(thisWeekQ.data.totals.wins, lastWeekQ.data.totals.wins)}{' '}
+                {homeText.home.weeklyCreditsPerWin(thisWeekQ.data.totals.credits_per_win, lastWeekQ.data.totals.credits_per_win)}
               </p>
-              <p style={{ margin: 0 }}>
-                {homeText.home.weeklyBooked(thisWeekQ.data.totals.wins, lastWeekQ.data.totals.wins)}
-              </p>
-              <p style={{ margin: 0 }}>
-                {homeText.home.weeklyCreditsPerWin(
-                  thisWeekQ.data.totals.credits_per_win,
-                  lastWeekQ.data.totals.credits_per_win,
-                )}
-              </p>
+              <div className="pair" aria-hidden="true">
+                <span /><span className="small quiet" style={{ textAlign: 'right' }}>{homeText.home.thisWeek}</span><span className="small quiet" style={{ textAlign: 'right' }}>{homeText.home.lastWeek}</span>
+                {([['reached', 'connected'], ['talked', 'conversations'], ['booked', 'wins'], ['perBooking', 'credits_per_win']] as const).map(([label, key]) => (
+                  <Fragment key={key}><span>{homeText.home[label]}</span><span className="now">{figure(thisWeekQ.data.totals[key])}</span><span className="then">{figure(lastWeekQ.data.totals[key])}</span></Fragment>
+                ))}
+              </div>
             </section>
           )}
-        </>
+        </div>
       )}
     </div>
   );
 }
+
+/** The day in one sentence, broken only between its parts. */
+const Lead = ({ text }: { text: string }) => <p className="lead" data-testid="home-sentence">{text.split(/(?<=\.) /).map((x, i) => <Fragment key={i}>{i > 0 && ' '}<span>{x}</span></Fragment>)}</p>;
+
+const figure = (n: number | null) => (n === null ? '—' : Math.round(n).toLocaleString('en-IN'));

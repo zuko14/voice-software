@@ -66,7 +66,7 @@ Default voices (verify by ear with a native speaker in P0-12): `te-IN` `kavitha_
 
 **TTS uses HTTP streaming, not the WebSocket.** Sarvam's TTS socket has no cancel message, so a barge-in would mean reconnecting. Aborting an HTTP request is clean. One request per sentence.
 
-**Circuit breaker** per provider and process: opens after 3 failures in 30 s or p95 first-byte > 2500 ms over 20 calls; half-opens after 30 s with one probe. An open breaker routes *new* requests to the failover; a live STT socket is replaced only if it fails.
+**Circuit breaker** per provider and process: opens after 3 failures in 30 s or p95 first-byte > 2500 ms over 20 calls; half-opens after 30 s with one probe; a probe that never reports back is written off after 30 s, or the breaker would stay half-open for ever. Calls that measure nothing (a batch reply, an opened socket) report success without a speed. An open breaker routes *new* requests to the failover; a live STT socket is replaced only if it fails.
 
 ### 2.3 Latency budget
 
@@ -122,10 +122,11 @@ Rules:
 2. Sentence split needs whitespace or end-of-string after the mark, so "3.5" and "Dr. Rao" are not split (abbreviation list: Dr, Mr, Mrs, Ms, St, No, Rs).
 3. A first clause of ≥ 6 words may be released at a comma if 350 ms have passed without a full stop.
 4. Each released item goes through the guardrail (§5.4) **before** TTS.
-5. If `onDone` validation fails after speech has started, keep what was spoken, keep old `fields`, log `llm_schema_error`, and continue to Listening. If nothing was spoken, retry once on the fallback model, then the `error` path.
-6. Synthesis of item *n+1* starts while item *n* is being sent; sending order is strict.
+5. If `onDone` validation fails after speech has started, keep what was spoken, keep old `fields`, log `llm_schema_error`, and continue to Listening. If nothing was spoken, retry once on the fallback model, then the `error` path. A stream that stops giving words for 4 s, and a voice stream that stops for 3 s, counts as failed: the caller must not wait in silence for a server that forgot us.
+6. An item is sent while it is still being made: its first words go out as soon as 200 ms of audio are in hand. Synthesis of item *n+1* starts while item *n* is being sent; sending order is strict.
+7. A voice that breaks off in the middle of an item starts that item again, once. The caller hears someone who began a sentence twice, not the end of the call.
 
-**Playback and "what did they actually hear".** Each item is followed by a `checkpoint`; Plivo answers `playedStream` when it has been heard. On barge-in, heard audio = time since the last `playedStream`, clipped to what was sent. The transcript stores the heard prefix (proportional to characters, cut at a word) with `interrupted: true`, and the next prompt says `[you were interrupted after: "..."]`. Otherwise the model believes it said things the customer never heard.
+**Playback and "what did they actually hear".** Each item is followed by a `checkpoint`; Plivo answers `playedStream` when it has been heard. On barge-in, heard audio = time since the last `playedStream`, clipped to what was sent. While an item is still being made its length is estimated at 65 ms a character. The transcript stores the heard prefix (proportional to characters, cut at a word) with `interrupted: true`, and the next prompt says `[you were interrupted after: "..."]`. Otherwise the model believes it said things the customer never heard.
 
 ### 2.5 Speculative turns
 
@@ -138,6 +139,8 @@ on commit(text):                         # sure
     else: abort(spec); startLLM(text, seq)
 sameMeaning(a, b) = normalise(a) == normalise(b)   # lowercase, no punctuation, backchannels and fillers removed
 ```
+
+A speculative answer that failed is not an answer: on commit the question is asked again, it does not become the `error` line.
 
 Tools with side effects (`book_slot`, `cancel_booking`, `send_message`, `transfer_to_human`, `create_ticket`) are **never** executed from a speculative turn; they run only after commit. Kill switch: if the hit rate over the last 200 turns is below 50%, speculation turns off for that agent, because it is only burning tokens.
 
@@ -175,6 +178,17 @@ A tool is one more field in the turn JSON (`tool: {name, args}`), not a separate
 | End of the call | One sentence that repeats what was agreed, with day and time, then goodbye. The customer speaks last |
 
 What we do not do: fake typing noise, fake breathing, or pretending to be human. The agent says it is an AI when asked.
+
+The system prompt carries the same manners for the words themselves: answer or react to what was just said, one or two short sentences, everyday spoken language with the English words people really use, no call-centre phrases ("certainly", "great question", "is there anything else"), never the same beginning twice, the name at most twice.
+
+### 2.8 When the process dies in the middle of a call
+
+`<Stream keepCallAlive>` is followed by `<Redirect>` to `/plivo/:account/resume`. Plivo reaches it only when the socket has closed and the caller is still there.
+
+1. The process that ends a call on purpose writes `metrics.stream_done` for its own `stream_id`. `/resume` waits 700 ms for that note. Found, or the call has a final status: `<Hangup/>`.
+2. Otherwise one update takes the stream away (`stream_id = null`, `resumes + 1`). It and the note are two updates of one row, so exactly one wins. A process that lost writes nothing about the end of the call.
+3. The new socket lands on any instance. It loads the turns from `call_turns` and the fields from `calls.fields` (saved each time something new is known), says `reconnect_opening` and goes on. The time already used counts.
+4. More than 3 times: `<Hangup/>`.
 
 ## 3. Conversation control: deterministic flow, natural wording
 
@@ -312,7 +326,7 @@ The `opening` line uses `bargein_min_words` 1, because people say "Hello?" over 
 
 ### 4.4 Silence
 
-8 s after our audio ends: `still_there`. Another 8 s: `silence_end`, outcome `no_response`, or the outcome already reached. If the customer asked us to hold ("one minute", "ఒక నిమిషం"), the timer becomes 45 s once.
+8 s after our audio ends: `still_there`. Another 8 s: `silence_end`, outcome `no_response`, or the outcome already reached. If the customer asked us to hold ("one minute", "ఒక నిమిషం"), the timer becomes 45 s once. Only words stop this clock; noise without words does not, or a caller in traffic who says nothing would keep the line open.
 
 ### 4.5 Voicemail, IVR and call screening
 
@@ -454,8 +468,8 @@ The worker loop:
 every 1 s:  rows = claim_dials(20)
             for each row in parallel: placeCall(row.call_id, maxSeconds = row.max_seconds) → save provider_request_id
             (status 'ringing' comes from the ring callback, 'in_progress' from answer)
-            ProviderBusy (429, 5xx, "Concurrency") → telephony_accounts.paused_until = now + 60 s; lead back to retry_wait (attempt not counted)
-            no reply at all → leave it 'dialing': the call may exist. calls.reap settles it, we never dial twice
+            ProviderBusy (429, "Concurrency", or a connection that was never made) → telephony_accounts.paused_until = now + 60 s; lead back to retry_wait (attempt not counted)
+            no reply, a 5xx or an unreadable 2xx → leave it 'dialing': the call may exist. calls.reap settles it, we never dial twice
             other 4xx → call 'failed'. Hang-up codes: PLIVO_HANGUP (06 §1.4)
 ```
 

@@ -163,7 +163,7 @@ test('failed upload retries from disk and preserves file until upload succeeds',
         stored.set(`${b}/${p}`, d);
       },
       get: async (b, p) => stored.get(`${b}/${p}`) ?? null,
-      remove: async () => {},
+      remove: async () => {}, list: async () => [],
     };
 
     const first = await rec.finish(flakyStorage, path);

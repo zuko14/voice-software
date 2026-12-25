@@ -393,7 +393,7 @@ export function AutomationsPage() {
   return (
     <div className="stack">
       <div>
-        <Link className="small" to="/app/campaigns">← {c.back}</Link>
+        <Link className="small" to="/app/campaigns">{c.back}</Link>
       </div>
 
       <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -410,7 +410,7 @@ export function AutomationsPage() {
 
       {err && <p role="alert" className="notice" style={{ margin: 0 }}>{err}</p>}
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <QueryState
           q={autoQ}
           isEmpty={(d) => d.items.length === 0}

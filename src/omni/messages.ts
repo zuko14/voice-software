@@ -47,6 +47,7 @@ type SmsSecret = {
   dlt_entity_id: string;
 };
 
+export const UNCONFIRMED = 'We could not confirm that this message arrived. It was not sent again, so the customer cannot get it twice, and it was not charged.';
 const PLACEHOLDER_RE = /\{\{(\d+)\}\}/g;
 
 /**
@@ -313,7 +314,10 @@ export async function fallbackToSms(
   );
   if (!inserted) return null;
 
-  await sendMessageJob(deps, waMessage.tenant_id, inserted.id, opts);
+  await sendMessageJob(deps, waMessage.tenant_id, inserted.id, { ...opts, lastTry: false }).catch(async (err) => {
+    log.warn({ messageId: inserted.id, err: String(err) }, 'fallback_sms_retry'); // tried again by a job of its own
+    await enqueue(deps.db, 'message.send', { message_id: inserted.id }, { tenantId: waMessage.tenant_id, dedupe: inserted.id });
+  });
   return inserted.id;
 }
 
@@ -326,7 +330,7 @@ export async function sendMessageJob(
   deps: Deps,
   tenantId: string,
   messageId: string,
-  opts: { fetchFn?: typeof fetch; card?: RateCard } = {},
+  opts: { fetchFn?: typeof fetch; card?: RateCard; lastTry?: boolean } = {},
 ): Promise<void> {
   const [msg] = await deps.db.query<MessageRow>(
     `select id, tenant_id, template_id, call_id, lead_id, channel, to_e164, variables, status, error, idempotency_key
@@ -422,6 +426,18 @@ export async function sendMessageJob(
     await card.load().catch(() => {});
   }
 
+  // Marked before it leaves: a try that died between the provider's yes and our note of it must not send the message again.
+  const claimSend = async () => (await deps.db.query(`update public.messages set send_started_at = $2 where id = $1 and status = 'queued' and send_started_at is null returning id`, [msg.id, deps.now()])).length > 0;
+  const tryLater = async (error: string) => {
+    await deps.db.query(`update public.messages set send_started_at = null where id = $1`, [msg.id]);
+    throw new AppError('provider_error', error);
+  };
+  const unconfirmed = async (error: string) => {
+    await giveBack(deps.db, { tenantId, kind: msg.channel, ref: msg.id });
+    await deps.db.query(`update public.messages set status = 'failed', error = $2 where id = $1 and status = 'queued'`, [msg.id, UNCONFIRMED]);
+    log.warn({ tenantId, messageId: msg.id, to: maskPhone(msg.to_e164), err: error }, 'message_send_unconfirmed');
+  };
+
   if (msg.channel === 'whatsapp') {
     const waCreds = await loadTenantIntegration<WhatsAppSecret>(deps, tenantId, 'whatsapp_cloud');
     if (!waCreds) {
@@ -433,6 +449,7 @@ export async function sendMessageJob(
       return;
     }
 
+    if (!(await claimSend())) return unconfirmed('an earlier try stopped in the middle');
     const res = await sendWhatsAppTemplate(
       {
         phoneNumberId: waCreds.phone_number_id,
@@ -441,6 +458,7 @@ export async function sendMessageJob(
         templateName: tpl.name,
         language: tpl.language,
         variables: vars,
+        ref: msg.id,
       },
       { fetchFn: opts.fetchFn },
     );
@@ -470,10 +488,10 @@ export async function sendMessageJob(
       return;
     }
 
+    // Charged once per message, so the charge stays while we try again: given back now, the next try would go out free.
+    if (res.maybeSent) return unconfirmed(res.error);
+    if (res.retryable && !opts.lastTry) return tryLater(res.error);
     await giveBack(deps.db, { tenantId, kind: 'whatsapp', ref: msg.id });
-    if (res.retryable) {
-      throw new AppError('provider_error', res.error);
-    }
 
     await deps.db.query(`update public.messages set status = 'failed', error = $2 where id = $1`, [msg.id, res.error]);
     log.warn({ tenantId, messageId: msg.id, to: maskPhone(msg.to_e164), notOnWhatsApp: res.notOnWhatsApp }, 'whatsapp_send_refused');
@@ -495,6 +513,7 @@ export async function sendMessageJob(
   }
 
   const { authId, authToken } = await plivoLogin(deps, accountId);
+  if (!(await claimSend())) return unconfirmed('an earlier try stopped in the middle');
   const res = await sendPlivoSms(
     {
       authId,
@@ -523,9 +542,8 @@ export async function sendMessageJob(
     return;
   }
 
+  if (res.maybeSent) return unconfirmed(res.error);
+  if (res.retryable && !opts.lastTry) return tryLater(res.error);
   await giveBack(deps.db, { tenantId, kind: 'sms', ref: msg.id });
-  if (res.retryable) {
-    throw new AppError('provider_error', res.error);
-  }
   await deps.db.query(`update public.messages set status = 'failed', error = $2 where id = $1`, [msg.id, res.error]);
 }

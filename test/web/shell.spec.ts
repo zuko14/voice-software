@@ -120,9 +120,12 @@ test('at most three elements blur what is behind them, even with a dialog open',
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   expect(await blurred(page)).toBeLessThanOrEqual(2);                                        // side bar and top bar
+  for (const bar of ['.sidebar', '.topbar']) expect(await page.locator(bar).evaluate((e) => getComputedStyle(e).backdropFilter), `${bar} really blurs`).toContain('blur');
   await page.getByRole('button', { name: 'Account' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(await blurred(page)).toBeLessThanOrEqual(3);
+  const box = (await page.getByRole('dialog').boundingBox())!;
+  expect(Math.abs(box.x + box.width / 2 - page.viewportSize()!.width / 2), 'a dialog opens in the middle').toBeLessThan(12);
 });
 
 test('works on a 360 px phone: no sideways scroll, a bottom bar with five items instead of the side bar', async ({ page }) => {
@@ -188,4 +191,19 @@ test('the first screen needs at most 180 KB of gzip JavaScript', () => {
   const total = [...files].reduce((n, f) => n + gzipSync(readFileSync(`${dist}${f}`)).length, 0);
   console.log(`first-screen JS: ${(total / 1024).toFixed(1)} KB gzip in ${files.size} file(s); all chunks: ${readdirSync(`${dist}assets`).filter((f) => f.endsWith('.js')).length}`);
   expect(total).toBeLessThanOrEqual(180 * 1024);
+});
+
+// ---------- appearance ----------
+test('the app is light until the person chooses dark, whatever the device prefers, and it remembers', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await boot(page, world());
+  await page.goto('/login');
+  await expect(page).toHaveTitle('Kremark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await signIn(page);
+  await page.getByRole('button', { name: 'Account' }).click();
+  await page.getByLabel('Appearance').selectOption('dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });

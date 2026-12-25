@@ -278,9 +278,9 @@ export function LivePage() {
       <div className={`live-layout${selected ? ' live-layout-open' : ''}`}>
         <Pane className={`live-lanes-pane${selected ? ' live-hide-mobile' : ''}`}>
           {!loaded ? (
-            <p className="quiet" role="status" style={{ padding: 16, margin: 0 }}>{t.errors.loading}</p>
+            <p className="quiet" role="status" style={{ padding: 'var(--pad)', margin: 0 }}>{t.errors.loading}</p>
           ) : sortedLanes.length === 0 ? (
-            <div style={{ padding: 16 }}>
+            <div style={{ padding: 'var(--pad)' }}>
               <Empty>{liveText.telecaller.noTransfers}</Empty>
             </div>
           ) : (
@@ -355,9 +355,9 @@ export function LivePage() {
       <div className={`live-layout${selected ? ' live-layout-open' : ''}`}>
         <Pane className={`live-lanes-pane${selected ? ' live-hide-mobile' : ''}`}>
           {!loaded ? (
-            <p className="quiet" role="status" style={{ padding: 16, margin: 0 }}>{t.errors.loading}</p>
+            <p className="quiet" role="status" style={{ padding: 'var(--pad)', margin: 0 }}>{t.errors.loading}</p>
           ) : sortedLanes.length === 0 ? (
-            <div style={{ padding: 16 }}>
+            <div style={{ padding: 'var(--pad)' }}>
               <Empty>{liveText.empty}</Empty>
             </div>
           ) : (

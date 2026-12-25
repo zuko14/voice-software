@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { encodeCursor } from '../../billing/credits.ts';
+import { ISO } from './owner-tenants.ts';
 import { LeadDetail, LeadPage, LeadPatch, LeadQuery } from '../../contracts/api.ts';
 import { Id, IsoTime, Ok, type Lang } from '../../contracts/common.ts';
 import { enqueue } from '../../db/queue.ts';
@@ -50,8 +51,9 @@ export function leadRoutes(app: FastifyInstance): void {
       const onlyAssignedTo = c.role === 'telecaller' ? c.userId : null;
       const search = q.q?.trim() ? `%${q.q.trim()}%` : null;
 
-      const rows = await c.db.query<LeadListRow>(
+      const rows = await c.db.query<LeadListRow & { cursor_at: string }>(
         `select l.id, l.phone_e164, l.name, l.language, l.attributes, l.stage, l.consent_basis, l.dnd_status, l.created_at,
+                ${ISO('l.created_at')} as cursor_at, -- whole microseconds: the rows of one import share their time, and a rounded cursor would skip them
                 lc.id as last_call_id, lc.outcome as last_call_outcome, lc.created_at as last_call_at
          from public.leads l
          left join lateral (
@@ -102,7 +104,7 @@ export function leadRoutes(app: FastifyInstance): void {
             : null,
           created_at: r.created_at.toISOString(),
         })),
-        next_cursor: more && last ? encodeCursor([last.created_at.toISOString(), last.id]) : null,
+        next_cursor: more && last ? encodeCursor([last.cursor_at, last.id]) : null,
       };
     },
   });

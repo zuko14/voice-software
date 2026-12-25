@@ -1,8 +1,8 @@
 // Every word on screen lives here (02 section 7, rule 6). Wording follows doc 08 section 9: say what happened and what to do next.
 export const en = {
-  brand: 'Voice platform', // shortcut: H5 (the product name) is still open; one place to change it
+  brand: 'Kremark',
   nav: {
-    main: 'Main', skip: 'Skip to content', account: 'Account', client: 'Client',
+    ownerArea: 'Owner', main: 'Main', skip: 'Skip to content', account: 'Account', client: 'Client',
     home: 'Home', agents: 'Agents', leads: 'Leads', campaigns: 'Campaigns', calls: 'Calls',
     bookings: 'Bookings', settings: 'Settings', followUps: 'Follow-ups', chats: 'Chats', live: 'Live', reports: 'Reports', improve: 'Improve',
     overview: 'Overview', clients: 'Clients', plans: 'Plans', costs: 'Costs', numbers: 'Numbers', compliance: 'Compliance', audit: 'Audit',
@@ -60,10 +60,10 @@ export const en = {
   },
   viewing: { banner: (name: string, until: string) => `Viewing ${name} until ${until}. Nothing can be changed.`, stop: 'Stop viewing', readOnly: 'Nothing can be changed while you are viewing as a client.' },
   notReady: { title: 'This page is not ready yet', line: 'It is on the way. Go back to Home meanwhile.' },
-  account: { title: 'Account', signedInAs: 'Signed in as', close: 'Close', signOut: 'Sign out' },
+  account: { title: 'Account', signedInAs: 'Signed in as', close: 'Close', signOut: 'Sign out', look: 'Appearance', looks: { light: 'Light', dark: 'Dark', device: 'Same as this device' } },
   errors: {
     network: 'We could not reach the server. Check your connection and try again.',
-    generic: 'Something did not work. Try again, and if it keeps happening tell us this reference:',
+    generic: 'Something did not work. Try again in a moment. If it keeps happening, tell us what you were doing.',
     retry: 'Try again', loading: 'Loading', noAccess: 'You do not have access to this page.',
   },
   table: { empty: 'Nothing here yet.' },

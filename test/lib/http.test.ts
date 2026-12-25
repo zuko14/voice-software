@@ -1,3 +1,5 @@
+import Fastify from 'fastify';
+import { TRUSTED_PROXIES } from '../../src/lib/http.ts';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -84,4 +86,28 @@ test('a body over the limit is refused', async () => {
 test('a slow server times out', async () => {
   const { f } = local();
   await assert.rejects(f(`http://test.example:${port}/hang`, { timeoutMs: 100 }), (e: unknown) => e instanceof AppError && e.code === 'provider_error');
+});
+
+test('a server that drips bytes, or a name server that never answers, is given up at the time limit', async () => {
+  const drip = createServer((_q, res) => { const t = setInterval(() => res.write('x'), 20); res.on('close', () => clearInterval(t)); });
+  await new Promise<void>((r) => drip.listen(0, '127.0.0.1', r));
+  const t0 = Date.now();
+  await assert.rejects(local().f(`http://test.example:${(drip.address() as AddressInfo).port}/`, { timeoutMs: 150 }), /timed out/);
+  await assert.rejects(createSafeFetch({ resolve: () => new Promise(() => {}) })('http://slow-dns.test/', { timeoutMs: 100 }), /timed out/);
+  assert.ok(Date.now() - t0 < 1500);
+  drip.closeAllConnections(); drip.close();
+});
+
+test('refuses IPv6 addresses that carry a private IPv4 address inside', async () => {
+  for (const ip of ['64:ff9b::a9fe:a9fe', '64:ff9b:1::a00:1', '2002:7f00:1::1', '2001:0:7f00:1::1']) await refused(createSafeFetch({ resolve: async () => [ip] })('http://nat.test/'));
+});
+
+test('the address in the audit log is the one Cloudflare saw, not the one a visitor typed into the header', async () => {
+  const app = Fastify({ trustProxy: TRUSTED_PROXIES });
+  app.get('/', async (req) => req.ip);
+  const ip = async (xff?: string) => (await app.inject({ url: '/', remoteAddress: '10.0.0.7', headers: xff ? { 'x-forwarded-for': xff } : {} })).body;
+  assert.equal(await ip('1.2.3.4, 203.0.113.9, 172.70.1.1'), '203.0.113.9');
+  assert.equal(await ip('203.0.113.9, 172.70.1.1, 10.1.2.3'), '203.0.113.9');
+  assert.equal(await ip('1.2.3.4, 2401:4900:1::5, 2606:4700::1'), '2401:4900:1::5');
+  assert.equal(await ip(), '10.0.0.7');
 });

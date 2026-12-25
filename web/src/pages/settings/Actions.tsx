@@ -214,7 +214,7 @@ export function ActionsSettings() {
 
       {err && <p role="alert" className="notice" style={{ margin: 0 }}>{err}</p>}
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <QueryState
           q={actionsQ}
           isEmpty={(d) => d.items.length === 0}

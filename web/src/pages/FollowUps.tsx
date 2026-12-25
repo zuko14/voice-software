@@ -336,7 +336,7 @@ export function FollowUpsPage() {
         empty={
           <div className="stack">
             {statusFilter === 'open' && filtersBar}
-            <section className="pane" style={{ padding: 16 }}><Empty>{f.followUps.empty}</Empty></section>
+            <section className="pane" style={{ padding: 'var(--pad)' }}><Empty>{f.followUps.empty}</Empty></section>
           </div>
         }
       >
@@ -352,7 +352,7 @@ export function FollowUpsPage() {
             {statusFilter === 'open' && filtersBar}
 
             {rest.length > 0 && (
-              <section className="pane stack" style={{ padding: 16 }}>
+              <section className="pane stack" style={{ padding: 'var(--pad)' }}>
                 {first && <h2 className="small quiet">{f.followUps.moreHeading}</h2>}
                 <ul className="list">
                   {rest.map((task) => (

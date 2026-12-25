@@ -67,7 +67,7 @@ function LeadBody({ data, id }: { data: Detail; id: string }) {
         <Link to="/app/leads">{l.detail.back}</Link>
       </div>
 
-      <section className="pane stack" style={{ padding: 16 }} aria-label={l.detail.consent}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={l.detail.consent}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2>{l.detail.consent}</h2>
           {lead.do_not_call
@@ -86,7 +86,7 @@ function LeadBody({ data, id }: { data: Detail; id: string }) {
         <ErrorLine error={dnc.error} />
       </section>
 
-      <section className="pane stack" style={{ padding: 16 }} aria-label={l.detail.details}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={l.detail.details}>
         <h2>{l.detail.details}</h2>
         <form
           className="stack"
@@ -128,7 +128,7 @@ function LeadBody({ data, id }: { data: Detail; id: string }) {
         </form>
       </section>
 
-      <section className="pane stack" style={{ padding: 16 }} aria-label={l.detail.campaigns}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={l.detail.campaigns}>
         <h2>{l.detail.campaigns}</h2>
         {lead.in_campaigns.length === 0 ? (
           <p className="quiet" style={{ margin: 0 }}>{l.detail.noCampaigns}</p>
@@ -146,7 +146,7 @@ function LeadBody({ data, id }: { data: Detail; id: string }) {
         )}
       </section>
 
-      <section className="pane stack" style={{ padding: 16 }} aria-label={l.detail.timeline}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-label={l.detail.timeline}>
         <h2>{l.detail.timeline}</h2>
         {timeline.length === 0 ? (
           <p className="quiet" style={{ margin: 0 }}>{l.detail.noTimeline}</p>

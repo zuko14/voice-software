@@ -150,7 +150,7 @@ export function ActivitySettings() {
         <p className="quiet" style={{ margin: 0 }}>{s.settings.activity.help}</p>
       </div>
 
-      <section className="pane grid" style={{ padding: 16 }}>
+      <section className="pane grid" style={{ padding: 'var(--pad)' }}>
         <SelectField label={s.settings.activity.person} value={person} onChange={(e) => setPerson(e.target.value)}>
           <option value="">{s.settings.activity.allPeople}</option>
           <option value="__platform__">{s.settings.activity.supportStaff}</option>
@@ -175,7 +175,7 @@ export function ActivitySettings() {
         />
       </section>
 
-      <section className="pane stack" style={{ padding: 16 }}>
+      <section className="pane stack" style={{ padding: 'var(--pad)' }}>
         <QueryState
           q={auditQ}
           isEmpty={() => all.length === 0}

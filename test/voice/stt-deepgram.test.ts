@@ -308,3 +308,17 @@ test('close() while CONNECTING emits closed {expected:true} once without error',
   assert.deepEqual(events, [{ type: 'closed', expected: true }]);
   assert.equal(stream.seconds(), 0);
 });
+
+test('a server that accepts the connection but never finishes the handshake is given up after 3 s', async (t) => {
+  const { createServer } = await import('node:net');
+  const { openSarvam } = await import('../../src/voice/stt/sarvam.ts');
+  const srv = createServer(() => {});
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => { srv.close(); });
+  const url = `ws://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const closed = [openNova, openSarvam].map((open) => new Promise((resolve) => {
+    open({ model: '', lang: 'en-IN', keyterms: [], apiKey: 'k', url, onEvent: (e) => { if (e.type === 'closed') resolve(e.expected); } });
+  }));
+  const r = await Promise.race([Promise.all(closed), new Promise((res) => setTimeout(() => res('hung'), 5000))]);
+  assert.deepEqual(r, [false, false]);
+});

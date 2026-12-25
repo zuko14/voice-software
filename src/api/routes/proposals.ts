@@ -650,6 +650,9 @@ export function proposalRoutes(app: FastifyInstance): void {
             [c.tenantId, proposal.agent_id],
           );
         } else if (proposal.candidate_version_id) {
+          if (agent.live_version_id !== proposal.candidate_version_id) {
+            throw new AppError('conflict', 'A newer version of this agent is live, so undoing this change would remove that version too. Restore the version you want from the agent page.');
+          }
           await tx.query(
             `update public.agent_versions set status = 'rolled_back' where tenant_id = $1 and id = $2 and status = 'published'`,
             [c.tenantId, proposal.candidate_version_id],

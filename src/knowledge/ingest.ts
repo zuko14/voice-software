@@ -5,6 +5,7 @@ import { AppError } from '../lib/errors.ts';
 import { safeFetch } from '../lib/http.ts';
 import { log } from '../lib/log.ts';
 import { extractSections, type Section } from './extract.ts';
+import { createScanReader } from './scan.ts';
 
 // ---------- the rules that keep the builder honest (05 §5.1) ----------
 export const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -88,11 +89,14 @@ export async function proposeFacts(llm: Llm, models: string[], cost: CostTag, se
 type Doc = { agent_id: string; kind: string; source_url: string | null; storage_path: string | null; max_pages: number | null };
 const NO_FACTS = 'We read this document but found no facts the agent can safely use. Check that the details are written as text in it, or add the facts by hand.';
 
-async function sectionsOf(deps: Deps, doc: Doc, fetchPage: typeof safeFetch): Promise<Section[]> {
+async function sectionsOf(deps: Deps, tenantId: string, doc: Doc, fetchPage: typeof safeFetch): Promise<Section[]> {
   const bytes = doc.storage_path ? await deps.storage.get('knowledge', doc.storage_path) : null;
   if (doc.kind === 'url') return extractSections({ kind: 'url', url: doc.source_url ?? '', maxPages: doc.max_pages ?? undefined }, { fetch: fetchPage });
   if (!bytes) throw new AppError('unsupported_file', 'We could not find the uploaded file. Upload it again.');
-  if (doc.kind === 'pdf') return extractSections({ kind: 'pdf', bytes, maxPages: doc.max_pages ?? undefined }, { fetch: fetchPage });
+  if (doc.kind === 'pdf') {
+    const ocrPage = createScanReader(deps.llm, deps.env.LLM_VISION_MODELS, { purpose: 'knowledge_builder', tenantId, agentId: doc.agent_id });
+    return extractSections({ kind: 'pdf', bytes, maxPages: doc.max_pages ?? undefined }, { fetch: fetchPage, ocrPage });
+  }
   if (doc.kind === 'faq') return extractSections({ kind: 'faq', items: (JSON.parse(bytes.toString()) as { items: Array<{ question: string; answer: string }> }).items }, { fetch: fetchPage });
   if (doc.kind === 'text') return extractSections({ kind: 'text', text: bytes.toString() }, { fetch: fetchPage });
   throw new AppError('unsupported_file', 'This kind of document cannot be read.');
@@ -123,9 +127,9 @@ export async function ingestDocument(deps: Deps, tenantId: string, documentId: s
   await mark('processing', null);
   let sections: Section[];
   try {
-    sections = await sectionsOf(deps, doc, fetchPage);
+    sections = await sectionsOf(deps, tenantId, doc, fetchPage);
   } catch (e) {
-    if (!(e instanceof AppError)) throw e;
+    if (!(e instanceof AppError) || e.code !== 'unsupported_file') throw e; // a model that is away: the job is tried again
     await mark('failed', e.message); // the admin reads this sentence
     return;
   }

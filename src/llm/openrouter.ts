@@ -144,7 +144,7 @@ export function createLlm(env: Env, costs: CostSink, fetchFn: typeof fetch = fet
         const t0 = Date.now();
         const res = await post('/chat/completions', chatBody({ ...o, messages }, schema, false), { timeoutMs: o.timeoutMs ?? (o.batch ? 30_000 : JSON_TIMEOUT_MS) });
         const j = (await res.json().catch(() => null)) as (Chunk & { choices?: Array<{ message?: { content?: string } }> }) | null;
-        breaker.ok(Date.now() - t0);
+        breaker.ok(null); // the time to a whole reply is not a first-byte time
         if (!j || j.error) throw new AppError('provider_error', 'llm bad response');
         const model = j.model ?? o.models[0] ?? '';
         const u = j.usage ?? {};
@@ -167,6 +167,7 @@ export function createLlm(env: Env, costs: CostSink, fetchFn: typeof fetch = fet
       for (let i = 0; i < texts.length; i += EMBED_BATCH) {
         const batch = texts.slice(i, i + EMBED_BATCH);
         const res = await post('/embeddings', { model: env.EMBED_MODEL, input: batch }, { signal, timeoutMs: 10_000 });
+        breaker.ok(null);
         const j = (await res.json()) as { id?: string; model?: string; data?: Array<{ index: number; embedding: number[] }>; usage?: WireUsage };
         const data = [...(j.data ?? [])].sort((a, b) => a.index - b.index);
         if (data.length !== batch.length) throw new AppError('provider_error', 'embedding count does not match');

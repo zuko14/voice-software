@@ -29,6 +29,7 @@ import {
   SERVICE_LABELS,
   downloadOwnerCsv,
   formatCount,
+  formatPct,
   formatRupees2,
   formatUsd,
   istDay,
@@ -256,7 +257,7 @@ export function Costs() {
         </Button>
       </div>
 
-      <div className="row" style={{ alignItems: 'end' }}>
+      <div className="pane row" style={{ alignItems: 'end', padding: 'var(--pad)' }}>
         <Field
           label="From"
           type="date"
@@ -307,7 +308,7 @@ export function Costs() {
             const loss = d.profit_paise < 0;
             return (
               <div className="stack">
-                <section className="pane stack" style={{ padding: 16, gap: 8 }}>
+                <section className="pane stack" style={{ padding: 'var(--pad)', gap: 8 }}>
                   <div className="row" style={{ gap: 10 }}>
                     <p style={{ margin: 0 }}>
                       <strong>{periodLabel(from, to)}:</strong>{' '}
@@ -318,7 +319,7 @@ export function Costs() {
                           {formatMoney(Math.abs(d.profit_paise))}{' '}
                           {loss ? 'net loss' : 'net profit'}
                         </strong>
-                        , {d.margin_pct === null ? '–' : `${d.margin_pct}%`} margin.
+                        , {d.margin_pct === null ? '–' : formatPct(d.margin_pct)} margin.
                       </span>
                     </p>
                     {loss && <Status tone="bad">Loss</Status>}
@@ -342,7 +343,7 @@ export function Costs() {
                   )}
                 </section>
 
-                <section className="pane stack" aria-labelledby="providers-h" style={{ padding: 16 }}>
+                <section className="pane stack" aria-labelledby="providers-h" style={{ padding: 'var(--pad)' }}>
                   <h2 id="providers-h">Providers</h2>
                   <CostTable
                     caption="Costs by provider and service (open any row for purposes)"
@@ -426,7 +427,7 @@ export function Costs() {
                   )}
                 </section>
 
-                <section className="pane stack" aria-labelledby="clients-h" style={{ padding: 16 }}>
+                <section className="pane stack" aria-labelledby="clients-h" style={{ padding: 'var(--pad)' }}>
                   <h2 id="clients-h">Clients</h2>
                   <CostTable
                     caption="Clients sorted by lowest margin"
@@ -481,7 +482,7 @@ export function Costs() {
                         numeric: true,
                         cell: (r) => (
                           <span className="stack" style={{ gap: 2 }}>
-                            <span>{r.margin_pct === null ? '–' : `${r.margin_pct}%`}</span>
+                            <span>{r.margin_pct === null ? '–' : formatPct(r.margin_pct)}</span>
                             {r.target_margin_pct !== null &&
                               r.margin_pct !== null &&
                               r.margin_pct < r.target_margin_pct && (
@@ -501,7 +502,7 @@ export function Costs() {
         </QueryState>
       )}
 
-      <section className="pane stack" aria-labelledby="bill-h" style={{ padding: 16 }}>
+      <section className="pane stack" aria-labelledby="bill-h" style={{ padding: 'var(--pad)' }}>
         <h2 id="bill-h">Check a bill</h2>
         <form
           className="stack"
@@ -681,7 +682,7 @@ export function Costs() {
       </section>
 
       {validRange && (
-        <section className="pane stack" aria-labelledby="leaks-h" style={{ padding: 16 }}>
+        <section className="pane stack" aria-labelledby="leaks-h" style={{ padding: 'var(--pad)' }}>
           <h2 id="leaks-h">Leaks</h2>
           <QueryState q={leaksQ}>
             {(l) =>
@@ -727,7 +728,7 @@ export function Costs() {
         </section>
       )}
 
-      <section className="pane stack" aria-labelledby="prices-h" style={{ padding: 16 }}>
+      <section className="pane stack" aria-labelledby="prices-h" style={{ padding: 'var(--pad)' }}>
         <h2 id="prices-h">Prices we pay</h2>
 
         <div className="grid">

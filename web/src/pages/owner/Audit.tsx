@@ -20,7 +20,7 @@ export function AuditTable({ tenantId }: { tenantId?: string }) {
   const rows = needle ? all.filter((r) => [r.action, r.target, r.actor_kind, r.actor_user_id, r.tenant_id].some((v) => v?.toLowerCase().includes(needle))) : all;
   return (
     <div className="stack">
-      <Field label={ownerText.audit.search} type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div style={{ maxWidth: 420 }}><Field label={ownerText.audit.search} type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <QueryState q={q} isEmpty={() => !all.length} empty={<p className="quiet" style={{ margin: 0 }}>{ownerText.audit.empty}</p>}>
         {() => (
           <>

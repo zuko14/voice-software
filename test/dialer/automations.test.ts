@@ -477,3 +477,25 @@ test('before_booking skips appointments already in the past (<6h after due), can
   assert.ok(seenFirstMessages[0]!.includes(clRow!.context.context!), `first message must include automation context: ${seenFirstMessages[0]}`);
   void bNew;
 });
+
+test('an automation that breaks does not stop the others, and a person it could not add is tried again', async () => {
+  const s = await seedTenant(db, { leads: 2 });
+  const now = new Date('2026-12-20T08:00:00Z');
+  await db.query(`update leads set stage = 'interested' where tenant_id = $1`, [s.tenantId]);
+  await db.query(`update leads set stage_at = $2 where tenant_id = $1`, [s.tenantId, new Date(now.getTime() - 30 * 60_000)]);
+  const cfg = { trigger: 'stage_reached', stage: 'interested', minutes: 10 };
+  const [a, b] = [await insertAutomation(s, await makeAutomationCampaign(s, { name: 'A' }), cfg), await insertAutomation(s, await makeAutomationCampaign(s, { name: 'B' }), cfg)];
+  let broken = true;
+  const wrap = (d: Db): Db => ({
+    query: (async (q: string, p?: unknown[]) => { if (broken && /app\.add_campaign_lead/.test(q) && p?.[2] === s.leadIds[0]) throw new Error('lock timeout'); return d.query(q, p); }) as Db['query'],
+    tx: (fn) => d.tx((x) => fn(wrap(x))),
+  });
+  const deps = fakeDeps({ db: wrap(db) });
+  deps.fake.clock.set(now);
+  await tick(deps);
+  broken = false;
+  await tick(deps);
+  const rows = await db.query<{ n: number }>(`select count(*)::int as n from campaign_leads where tenant_id = $1`, [s.tenantId]);
+  assert.equal(rows[0]!.n, 4, 'both people reach both campaigns');
+  assert.ok(a && b);
+});

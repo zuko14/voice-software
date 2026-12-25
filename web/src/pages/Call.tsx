@@ -296,7 +296,7 @@ export function CallPage() {
                 </div>
               </div>
 
-              <section className="pane stack" style={{ padding: 16 }}>
+              <section className="pane stack" style={{ padding: 'var(--pad)' }}>
                 <VoiceLine
                   segments={segments}
                   duration_ms={durationMs}
@@ -346,7 +346,7 @@ export function CallPage() {
               </section>
 
               <div className="call-layout">
-                <section className="pane stack" aria-label={callsText.detail.transcript} style={{ padding: 16 }}>
+                <section className="pane stack" aria-label={callsText.detail.transcript} style={{ padding: 'var(--pad)' }}>
                   <h2>{callsText.detail.transcript}</h2>
                   {d.turns.length === 0 ? (
                     <p className="quiet" style={{ margin: 0 }}>{callsText.detail.noTranscript}</p>
@@ -426,7 +426,7 @@ export function CallPage() {
                 </section>
 
                 <div className="stack">
-                  <section className="pane stack" aria-label={callsText.detail.summaryTitle} style={{ padding: 16 }}>
+                  <section className="pane stack" aria-label={callsText.detail.summaryTitle} style={{ padding: 'var(--pad)' }}>
                     <h2>{callsText.detail.summaryTitle}</h2>
                     <p style={{ margin: 0 }}>{d.call.summary || callsText.detail.noSummary}</p>
                     {d.error && <p role="status" className="notice small" style={{ margin: 0 }}>{d.error}</p>}
@@ -459,7 +459,7 @@ export function CallPage() {
                     </div>
                   </section>
 
-                  <section className="pane stack" aria-label={callsText.detail.learnedTitle} data-testid="fields-section" style={{ padding: 16 }}>
+                  <section className="pane stack" aria-label={callsText.detail.learnedTitle} data-testid="fields-section" style={{ padding: 'var(--pad)' }}>
                     <h2>{callsText.detail.learnedTitle}</h2>
                     {fieldMsg && <p role="status" className="small" style={{ margin: 0, color: 'var(--reef)' }}>{fieldMsg}</p>}
                     {fieldErr && <p role="alert" className="notice small" style={{ margin: 0 }}>{fieldErr}</p>}
@@ -525,7 +525,7 @@ export function CallPage() {
                     )}
                   </section>
 
-                  <section className="pane stack" aria-label={callsText.detail.safetyTitle} data-testid="guardrail-section" style={{ padding: 16 }}>
+                  <section className="pane stack" aria-label={callsText.detail.safetyTitle} data-testid="guardrail-section" style={{ padding: 'var(--pad)' }}>
                     <h2>{callsText.detail.safetyTitle}</h2>
                     {uniqueGuardrailHits.length > 0 ? (
                       <ul className="list">
@@ -542,7 +542,7 @@ export function CallPage() {
                     )}
                   </section>
 
-                  <section className="pane stack" aria-label={callsText.detail.qualityTitle} data-testid="quality-section" style={{ padding: 16 }}>
+                  <section className="pane stack" aria-label={callsText.detail.qualityTitle} data-testid="quality-section" style={{ padding: 'var(--pad)' }}>
                     <h2>{callsText.detail.qualityTitle}</h2>
                     {scoreOverall === null && !d.quality ? (
                       <p className="quiet small" style={{ margin: 0 }}>{callsText.detail.noQuality}</p>

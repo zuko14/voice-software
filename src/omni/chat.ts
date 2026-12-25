@@ -101,6 +101,16 @@ type StoredChatState = {
   tool_results?: string[];
   tool_state?: SerializedToolState;
   customer_turns?: string[];
+  outbox?: Outbox; // an answer WhatsApp could not take yet: it is sent again as it is
+};
+
+type Outbox = {
+  sending?: boolean; // handed to WhatsApp, no answer noted yet
+  replyText: string;
+  nextStatus: 'agent' | 'human' | 'closed';
+  nextMission: string;
+  nextState: StoredChatState;
+  handoffDetail?: string;
 };
 
 function normalizeWhatsAppPhone(raw: string): string | null {
@@ -272,6 +282,8 @@ export async function onWhatsAppMessage(
       [m.tenantId, phoneE164],
     );
     let leadLang: Lang = existingLead?.language ?? 'en-IN';
+    // STOP counts whoever is there to answer: no live agent or an erased lead must not lose it.
+    if (isWhatsAppOptOut(m.text, leadLang)) await blockPhone(tx, { tenantId: m.tenantId, phone: phoneE164, reason: 'caller_request' });
     if (existingLead) {
       if (existingLead.deleted_at) return;
       leadId = existingLead.id;
@@ -336,8 +348,7 @@ export async function onWhatsAppMessage(
 
     const curState: StoredChatState = { ...(chat.state ?? {}) };
     const lang = curState.language ?? leadLang;
-    const isOptOut = isWhatsAppOptOut(m.text, lang);
-    if (isOptOut) {
+    if (isWhatsAppOptOut(m.text, lang)) {
       await blockPhone(tx, { tenantId: m.tenantId, phone: phoneE164, reason: 'caller_request' });
       if (chat.status === 'agent') curState.pending_dnc = true;
     }
@@ -469,7 +480,7 @@ export async function openChatFromMissedCall(
 export async function replyToChat(
   deps: Deps,
   chatId: string,
-  opts: { fetchFn?: typeof fetch } = {},
+  opts: { fetchFn?: typeof fetch; lastTry?: boolean } = {},
 ): Promise<void> {
   const [chat] = await deps.db.query<{
     id: string;
@@ -510,7 +521,7 @@ export async function replyToChat(
     return;
   }
 
-  const state: StoredChatState = { ...(chat.state ?? {}) };
+  const { outbox, ...state }: StoredChatState = chat.state ?? {};
   const lastRepliedId = state.last_replied_msg_id ?? 0;
   const recentMsgs = await deps.db.query<{ id: number; role: 'agent' | 'customer' | 'person'; text: string }>(
     `select id, role, text from public.chat_messages
@@ -532,7 +543,7 @@ export async function replyToChat(
   }));
   const syncedCustomerTurns = syncedMsgs.filter((m) => m.role === 'customer').map((m) => m.text);
 
-  const lastMsgId = unread.at(-1)!.id;
+  const lastMsgId = outbox?.nextState.last_replied_msg_id ?? unread.at(-1)!.id;
   const combinedText = unread.map((u) => u.text).join('\n');
   const hasMedia = unread.some((u) => u.text === '[media]');
   const onlyMedia = unread.every((u) => u.text === '[media]');
@@ -564,22 +575,22 @@ export async function replyToChat(
     }
   };
 
-  const deliverAndPersist = async (o: {
-    replyText: string;
-    nextStatus: 'agent' | 'human' | 'closed';
-    nextMission: string;
-    nextState: StoredChatState;
-    charged: boolean;
-    handoffDetail?: string;
-  }): Promise<void> => {
+  const setOutbox = (o?: Outbox) =>
+    deps.db.query(`update public.chats set state = $2::jsonb where id = $1`, [chat.id, JSON.stringify(o ? { ...state, outbox: o } : state)]);
+
+  const deliverAndPersist = async (o: Outbox): Promise<void> => {
     // Re-check status right before sending in case a supervisor took over while processing.
     const [freshStatus] = await deps.db.query<{ status: string }>(`select status from public.chats where id = $1`, [chat.id]);
     if (!freshStatus || freshStatus.status !== 'agent') {
-      if (o.charged) await giveBack(deps.db, { tenantId: chat.tenant_id, kind: 'chat', ref: creditRef });
+      await giveBack(deps.db, { tenantId: chat.tenant_id, kind: 'chat', ref: creditRef });
+      if (outbox) await setOutbox();
       return;
     }
 
-    const res = await sendWhatsAppText(
+    // Noted before it leaves: a try that died in the middle may have reached the customer, and the same answer twice is what a machine does.
+    const again = o.sending === true;
+    if (!again) await setOutbox({ ...o, sending: true });
+    const res = again ? { ok: false as const, maybeSent: true, retryable: false, error: 'an earlier try stopped in the middle' } : await sendWhatsAppText(
       {
         phoneNumberId: waCreds.phone_number_id,
         accessToken: waCreds.access_token,
@@ -589,13 +600,20 @@ export async function replyToChat(
       { fetchFn: opts.fetchFn },
     );
 
-    if (!res.ok) {
+    if (!res.ok && !res.maybeSent) {
       // Keep the charge across retryable errors so retries do not send a free reply; refund only on permanent refusal.
-      if (res.retryable) throw new AppError('provider_error', res.error);
-      if (o.charged) await giveBack(deps.db, { tenantId: chat.tenant_id, kind: 'chat', ref: creditRef });
+      if (res.retryable && !opts.lastTry) {
+        // The model has answered and its tools have run (a booking may be made): the next try only sends.
+        await setOutbox(o);
+        throw new AppError('provider_error', res.error);
+      }
+      await giveBack(deps.db, { tenantId: chat.tenant_id, kind: 'chat', ref: creditRef });
+      await setOutbox();
       log.warn({ tenantId: chat.tenant_id, chatId: chat.id, err: res.error }, 'whatsapp_chat_send_failed');
       return;
     }
+
+    if (!res.ok) log.warn({ tenantId: chat.tenant_id, chatId: chat.id, err: res.error }, 'whatsapp_chat_send_unconfirmed'); // kept in the conversation as said
 
     if (o.handoffDetail !== undefined) {
       const who = chat.lead_name.trim() || chat.lead_phone;
@@ -615,7 +633,7 @@ export async function replyToChat(
         `insert into public.chat_messages (tenant_id, chat_id, role, text, provider_message_id, created_at)
          values ($1, $2, 'agent', $3, $4, $5)
          on conflict (provider_message_id) do nothing`,
-        [chat.tenant_id, chat.id, o.replyText, res.providerMessageId, deps.now()],
+        [chat.tenant_id, chat.id, o.replyText, res.ok ? res.providerMessageId : null, deps.now()],
       );
       await tx.query(
         `update public.chats
@@ -649,6 +667,8 @@ export async function replyToChat(
     }
   };
 
+  if (outbox) return deliverAndPersist(outbox);
+
   // 1) Opt-out / STOP
   if (state.pending_dnc || unread.some((u) => isWhatsAppOptOut(u.text, lang))) {
     if (!(await chargeCredits())) return;
@@ -675,7 +695,6 @@ export async function replyToChat(
         pending_dnc: false,
         pending_media: false,
       },
-      charged: true,
     });
     return;
   }
@@ -700,7 +719,6 @@ export async function replyToChat(
         last_replied_msg_id: lastMsgId,
         pending_media: false,
       },
-      charged: true,
     });
     return;
   }
@@ -729,7 +747,6 @@ export async function replyToChat(
         last_replied_msg_id: lastMsgId,
         pending_media: false,
       },
-      charged: true,
       handoffDetail: combinedText,
     });
     return;
@@ -877,7 +894,6 @@ export async function replyToChat(
     nextStatus,
     nextMission: textState.mission,
     nextState,
-    charged: true,
     handoffDetail,
   });
 }

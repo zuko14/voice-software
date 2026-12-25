@@ -2348,6 +2348,25 @@ The dispatcher reads `audit_log` by action and target every tick (provider-pause
 create index audit_log_action_target_idx on public.audit_log (action, target, created_at desc);
 ```
 
+A message is marked before it leaves us, so a try that died in the middle is never repeated (ADR-070). Browser test calls are counted in the database, because more than one voice instance runs:
+
+```sql
+-- file: supabase/migrations/0020_send_once_web_tickets.sql
+alter table public.messages add column send_started_at timestamptz; -- null = not handed to the provider, or clearly refused by it
+
+create table public.web_call_tickets (
+  token_hash text primary key,                    -- a ticket works once
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  ended_at timestamptz                            -- null = still talking, for at most the longest test call
+);
+create index web_call_tickets_tenant_idx on public.web_call_tickets (tenant_id) where ended_at is null;
+
+alter table public.web_call_tickets enable row level security;
+revoke all on public.web_call_tickets from anon, authenticated;
+grant all on public.web_call_tickets to service_role;
+```
+
 ## 4. Versioning and "what exactly did the agent know?"
 
 - Publishing creates a new `agent_versions` row, sets `agents.live_version_id`, and never edits an old spec (trigger `agent_versions_freeze`).
@@ -2365,7 +2384,7 @@ create index audit_log_action_target_idx on public.audit_log (action, target, cr
 | `idempotency_keys` | 24 hours | `retention.sweep` |
 | `credit_ledger`, `revenue_ledger`, `provider_cost_events`, `provider_bills`, `audit_log` | never deleted. They hold ids and amounts, no names, phones or words | none |
 
-Lead erasure sets `leads.deleted_at`, blanks `name` and `attributes`, deletes recordings, chats and follow-up texts, replaces customer turns with `[erased]`, and **keeps** the phone in `dnc_registry` so the person is not called again.
+Lead erasure sets `leads.deleted_at`, blanks `name` and `attributes`, deletes recordings, chats and follow-up texts, replaces customer turns with `[erased]`, deletes test calls made from their calls (and the replays of those), takes their name and number out of improvement suggestions, and **keeps** the phone in `dnc_registry` so the person is not called again.
 
 ## 6. Test stub
 

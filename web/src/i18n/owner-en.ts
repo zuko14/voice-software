@@ -12,7 +12,10 @@ export const ownerText = {
     reply: 'Message to the client', give: 'Give credits', decline: 'Decline', declineNeeds: 'Write a short reason for the client, at least 3 characters.',
     approved: (n: number) => (n === 0 ? 'Approved.' : `Approved. ${n} ${n === 1 ? 'campaign is' : 'campaigns are'} running again.`), declined: 'Declined. The client has been told.',
   },
-  money: { title: 'Money this month', line: (rev: string, cost: string, left: string, pct: number | null) => `${rev} in, ${cost} out, ${left} left${pct === null ? '' : ` (${Math.round(pct)}%)`}.`, costs: 'Open costs' },
+  money: { title: 'Kept this month', in: (v: string) => `${v} in`, out: (v: string) => `${v} out`, kept: (pct: number) => `${Math.round(pct)}% kept`,
+    parts: { lines: 'Phone lines', speech: 'Speech', models: 'Language models', rest: 'Messages and hosting', all: 'Costs' },
+    table: { title: 'Clients this month', caption: 'What each client paid, cost and left', client: 'Client', in: 'In', out: 'Out', kept: 'Kept', margin: 'Margin', state: 'Target', loss: 'Loss', below: 'Below target', on: 'On target' },
+     line: (rev: string, cost: string, left: string, pct: number | null) => `${rev} in, ${cost} out, ${left} left${pct === null ? '' : ` (${Math.round(pct)}%)`}.`, costs: 'Open costs' },
   attention: { title: 'Needs attention', none: 'Nothing needs attention.', low: 'Low on credits', zero: 'Out of credits', warn: 'Warning', page: 'Urgent', left: (n: number) => `${n.toLocaleString('en-IN')} credits left` },
   clients: {
     title: 'Clients', new: 'New client', empty: 'No clients yet.', first: 'Create the first client', caption: 'Clients', name: 'Client', plan: 'Plan', status: 'Status', credits: 'Credits left', calls: 'Calls now', money: 'Money (30 days)',

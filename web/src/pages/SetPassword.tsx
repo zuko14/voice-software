@@ -3,6 +3,7 @@ import { Ok } from '@contracts/common.ts';
 import { call, UiError } from '../api.ts';
 import { t } from '../i18n/en.ts';
 import { Button, Field, Pane } from '../ui/controls.tsx';
+import { Brand, Wave } from '../ui/Brand.tsx';
 
 /** The first sign-in of an invited person: choose a password before anything else (06 section 2, must_change_password). */
 export function SetPassword({ onDone }: { onDone(): void }) {
@@ -25,8 +26,9 @@ export function SetPassword({ onDone }: { onDone(): void }) {
 
   return (
     <main className="center">
-      <p className="brand-lockup" aria-hidden="true">{t.brand}</p>
-      <Pane className="card">
+      <Brand />
+      <Wave />
+      <Pane className="pane-real card">
         <h1>{t.setPassword.title}</h1>
         <form onSubmit={submit} noValidate>
           <Field label={t.setPassword.password} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} help={t.setPassword.help} error={error.pw} />

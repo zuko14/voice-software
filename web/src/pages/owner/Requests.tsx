@@ -32,7 +32,7 @@ export function Requests({ onDone }: { onDone(message: string): void }) {
     known.current = new Set(open.map((r) => r.id));
   });
   return (
-    <section className="stack" aria-labelledby="req-h">
+    <section className="pane stack" style={{ padding: 'var(--pad)' }} aria-labelledby="req-h">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <h2 id="req-h">{ownerText.requests.title}</h2>
         <Check label={ownerText.requests.sound} checked={sound} onChange={(e) => { localStorage.setItem('sound', e.target.checked ? 'on' : 'off'); soundListeners.forEach((l) => l()); }} type="checkbox" />

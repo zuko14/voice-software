@@ -13,6 +13,7 @@ import {
   SERVICE_LABELS,
   downloadOwnerCsv,
   formatCount,
+  formatPct,
   formatRupees2,
   istLastMonthRange,
   istMonthRange,
@@ -124,7 +125,7 @@ export function ClientMoney({ tenantId }: { tenantId: string }) {
             return (
               <div className="stack">
                 <div className="grid">
-                  <div className="pane stack" style={{ padding: 16, gap: 6 }}>
+                  <div className="pane stack" style={{ padding: 'var(--pad)', gap: 6 }}>
                     <h2 style={{ margin: 0 }}>In</h2>
                     <p className="nums" style={{ margin: 0 }}>
                       <strong>{formatRupees2(d.revenue.total_paise)}</strong>
@@ -140,7 +141,7 @@ export function ClientMoney({ tenantId }: { tenantId: string }) {
                     )}
                   </div>
 
-                  <div className="pane stack" style={{ padding: 16, gap: 6 }}>
+                  <div className="pane stack" style={{ padding: 'var(--pad)', gap: 6 }}>
                     <h2 style={{ margin: 0 }}>Out</h2>
                     <CostAmount
                       paise={d.cost.total_paise}
@@ -154,12 +155,12 @@ export function ClientMoney({ tenantId }: { tenantId: string }) {
                     </p>
                   </div>
 
-                  <div className="pane stack" style={{ padding: 16, gap: 6 }}>
+                  <div className="pane stack" style={{ padding: 'var(--pad)', gap: 6 }}>
                     <h2 style={{ margin: 0 }}>Left</h2>
                     <div className="row" style={{ gap: 8 }}>
                       <strong className="nums">
                         {formatRupees2(d.profit_paise)},{' '}
-                        {d.margin_pct === null ? '–' : `${d.margin_pct}%`}
+                        {d.margin_pct === null ? '–' : formatPct(d.margin_pct)}
                       </strong>
                       {d.profit_paise < 0 && <Status tone="bad">Loss</Status>}
                     </div>
@@ -171,7 +172,7 @@ export function ClientMoney({ tenantId }: { tenantId: string }) {
                   </div>
                 </div>
 
-                <div className="group row" style={{ justifyContent: 'space-between' }}>
+                <div className="pane row" style={{ justifyContent: 'space-between', padding: '14px var(--pad)' }}>
                   <span>Cost per connected minute</span>
                   <span className="nums">
                     {d.cost_per_minute_paise !== null

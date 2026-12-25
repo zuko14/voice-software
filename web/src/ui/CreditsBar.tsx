@@ -109,9 +109,9 @@ export function CreditsBar({ size }: { size: 'side' | 'page' }) {
   const when = [s.est_calls_left !== null ? t.credits.bar.calls(formatCredits(s.est_calls_left)) : t.credits.bar.minutes(formatCredits(s.est_minutes_left)), s.renews_on && t.credits.bar.renews(formatDay(s.renews_on))].filter(Boolean).join(' · ');
   const lineStyle = { margin: 0, fontSize: big ? 20 : undefined, lineHeight: big ? '28px' : '20px' };
   return (
-    <section aria-label={label} className="stack" style={{ gap: 8 }}>
+    <section aria-label={label} data-size={size} className="stack" style={{ gap: 8 }}>
       <p className={big ? '' : 'small'} style={lineStyle}>
-        <Link to="/app/credits" style={{ display: 'inline', minHeight: 0, padding: 0, fontWeight: 600 }}>{s.plan_name}</Link>
+        <Link to="/app/credits" className="credits-plan">{s.plan_name}</Link>
         {` · ${t.credits.bar.month(formatCredits(s.monthly_left), formatCredits(s.monthly_credits))}`}
         {s.extra_left > 0 && ` · ${t.credits.bar.extra(formatCredits(s.extra_left))}`}{s.extra_left < 0 && ` · ${t.credits.bar.owed(formatCredits(-s.extra_left))}`}
       </p>

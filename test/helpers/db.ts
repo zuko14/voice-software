@@ -5,8 +5,9 @@ import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { createServer, type AddressInfo } from 'node:net';
 import type { Db } from '../../src/db/client.ts';
-import { parseNumber } from '../../src/db/client.ts';
+import { connect, parseNumber } from '../../src/db/client.ts';
 import { migrate } from '../../scripts/migrate.ts';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
@@ -33,13 +34,43 @@ function wrap(pg: PGlite, c: Conn, nested: boolean, depth = { n: 0 }): Db {
   };
 }
 
-/** A bare PGlite with Postgres extensions and our number parsing. No stub, no migrations. */
-export async function emptyDb(): Promise<Db> {
+/** The production driver (`connect`) speaking the wire protocol to PGlite: PGlite's own API encodes parameters differently. */
+async function overWire(pg: PGlite): Promise<Db> {
+  const srv = createServer((s) => {
+    let turn = Promise.resolve();
+    let buf = Buffer.alloc(0);
+    let started = false;
+    s.on('data', (d: Buffer) => {
+      buf = Buffer.concat([buf, d]);
+      let end = 0; // PGlite must get whole messages: a type byte (not on the first one), then a length that counts itself
+      for (;;) {
+        const head = started ? 1 : 0;
+        if (buf.length < end + head + 4) break;
+        const next = end + head + buf.readUInt32BE(end + head);
+        if (buf.length < next) break;
+        end = next;
+        started = true;
+      }
+      if (!end) return;
+      const whole = buf.subarray(0, end);
+      buf = buf.subarray(end);
+      turn = turn.then(async () => { s.write(await pg.execProtocolRaw(whole)); }).catch(() => { s.destroy(); });
+    });
+    s.on('error', () => {});
+    s.unref();
+  });
+  await new Promise<void>((done) => srv.listen(0, '127.0.0.1', done));
+  srv.unref();
+  return connect(`postgres://postgres:x@127.0.0.1:${(srv.address() as AddressInfo).port}/postgres`, { max: 1 });
+}
+
+/** A bare PGlite with Postgres extensions and our number parsing. No stub, no migrations. TEST_DRIVER=wire runs any test through the production driver. */
+export async function emptyDb(driver = process.env['TEST_DRIVER']): Promise<Db> {
   const pg = await PGlite.create({
     extensions: { vector, pg_trgm, pgcrypto },
     parsers: { 20: parseNumber, 1700: parseNumber },
   });
-  return wrap(pg, pg, false);
+  return driver === 'wire' ? overWire(pg) : wrap(pg, pg, false);
 }
 
 /** Every migration of supabase/migrations on PGlite, behind the Supabase stub of doc 04 section 6. */

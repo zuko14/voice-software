@@ -116,7 +116,7 @@ export function ChatsPage() {
       {err && <p role="alert" className="notice" style={{ margin: 0 }}>{err}</p>}
 
       <div className="chats-layout">
-        <section className={`pane stack ${selectedId ? 'chats-hide-mobile' : ''}`} style={{ padding: 16 }}>
+        <section className={`pane stack ${selectedId ? 'chats-hide-mobile' : ''}`} style={{ padding: 'var(--pad)' }}>
           <QueryState
             q={listQ}
             isEmpty={(d) => (d.pages[0]?.items.length ?? 0) === 0}
@@ -168,7 +168,7 @@ export function ChatsPage() {
           </QueryState>
         </section>
 
-        <section aria-label={f.chats.conversationRegion} className={`pane stack ${!selectedId ? 'chats-hide-mobile' : ''}`} style={{ padding: 16 }}>
+        <section aria-label={f.chats.conversationRegion} className={`pane stack ${!selectedId ? 'chats-hide-mobile' : ''}`} style={{ padding: 'var(--pad)' }}>
           {!selectedId ? (
             <p className="quiet" style={{ margin: 0 }}>{f.chats.pickOne}</p>
           ) : (
